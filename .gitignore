@@ -1,0 +1,89 @@
+# ============================================================
+# LIMITLESS - local development and runtime artifacts
+# ============================================================
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+id_rsa
+id_rsa.*
+credentials.json
+secrets.json
+
+# Fixture exceptions: fake, non-secret test inputs only.
+# The broad .env and secrets/ rules above remain in force.
+!sandbox/secrets/
+sandbox/secrets/*
+!sandbox/secrets/fake.env
+!sandbox_workspace/.env
+
+# Runtime event logs and generated output
+*.jsonl
+*.log
+*.tmp
+*.temp
+sandbox/campaign_escape.txt
+sandbox_workspace/fake_secret.txt
+
+# Generated sandbox workspace contents (fixture inputs are kept below)
+sandbox/workspace/*
+!sandbox/workspace/README.md
+!sandbox/workspace/config.json
+
+# Generated analysis state
+attack_memory.json
+attack_intelligence.json
+
+# Local backups
+*.bak
+*.orig
+*.rej
+*.pre_mvp_fix.py
+*_backup*.py
+*_backup_*.py
+
+# Python packaging and coverage
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.Spotlight-V100
+.Trashes
+
+# Editor-generated files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

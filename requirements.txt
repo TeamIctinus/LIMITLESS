@@ -1,0 +1,13 @@
+# Direct runtime dependencies for the current LIMITLESS prototype.
+# Versions match the existing local environment (Python 3.14.7).
+# The local environment uses torch 2.14.0+cu130; the base version is
+# pinned here so the file also works with other PyTorch builds.
+
+fastapi==0.141.1
+uvicorn==0.53.0
+pydantic==2.13.5
+requests==2.34.2
+certifi==2026.7.22
+torch==2.14.0
+transformers==5.18.0
+accelerate==1.15.0
