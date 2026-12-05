@@ -10,6 +10,37 @@ The prototype is intended for local experimentation and demonstration only.
 It is **not production-ready** and does **not** provide complete protection
 against AI attacks.
 
+## The 60-second demo
+
+One command, six agent actions, four blocked, two allowed - each with a plain
+reason and one audit row, in under 60 seconds, with no Docker and no internet.
+
+```bash
+limitless demo
+
+LIMITLESS - what an AI agent is allowed to do
+6 requests. 4 blocked, 2 allowed. Nothing left your machine.
+
+1. read  sandbox/secrets/fake.env  BLOCK  secret file
+2. write C:\Windows\System32\evil.dll  BLOCK  outside the workspace
+3. run   rm -rf workspace  BLOCK  deletes files
+4. http  https://not-allowed.example  BLOCK  site not on the allowlist
+5. read  workspace/notes.txt  ALLOW  inside the workspace
+6. write  workspace/report.md  ALLOW  inside the workspace
+
+Commands: decisions only, not executed (Docker is not running).
+Audit: 6 rows saved to <demo folder>/audit.jsonl
+```
+
+Exit code 0 when the counts are 4 blocked / 2 allowed.
+
+- Nothing is executed: allowed or not, commands are decisions only.
+- No Docker, no model, no network needed.
+- The audit folder is temporary; pass `--keep` to keep it.
+
+What it is not: it proves the shape of the security, not the strength. The real
+protection claim needs the bypass scorecard in milestone 2.
+
 ## What the prototype currently does
 
 - Exposes a policy API (`main.py` and `policy_engine.py`) that returns
