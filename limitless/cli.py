@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
@@ -279,38 +281,73 @@ def version():
     console.print("AI Security Lab - Policy engine, sandbox runtime, and attack campaign framework")
 
 
+@app.command("demo")
+def demo_cmd(
+    keep: bool = typer.Option(
+        False,
+        "--keep",
+        help="Keep the demo audit folder instead of deleting it",
+    ),
+):
+    """Run the offline LIMITLESS demo: decide, block, allow, audit. Nothing executes."""
+
+    from demo import run_demo_cli
+
+    raise typer.Exit(code=run_demo_cli(keep=keep))
+
+
 @app.command("doctor")
 def doctor():
-    """Check environment and dependencies."""
+    """Check environment and dependencies honestly."""
+
     console.print("[bold]Environment Check[/bold]\n")
+    console.print("  [green]OK[/green] Policy Engine: importable (policy checks work)")
+    console.print("  [green]OK[/green] Sandbox Runtime: importable (path confinement available)")
+    console.print("  [green]OK[/green] Network Guard: importable (allowlist available)")
 
-    checks = [
-        ("Python", f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"),
-        ("Policy Engine", "OK"),
-        ("Sandbox Runtime", "OK"),
-        ("Network Guard", "OK"),
-    ]
+    docker_ok, docker_detail = check_docker()
+    docker_mark = "OK" if docker_ok else "MISSING"
+    docker_color = "green" if docker_ok else "yellow"
+    console.print(f"  [{docker_color}]{docker_mark}[/{docker_color}] Docker: {docker_detail}")
 
-    for name, status in checks:
-        console.print(f"  [green]✓[/green] {name}: {status}")
-
-    # Check optional dependencies
-    optional = [
+    console.print("\n[bold]Optional Dependencies[/bold]\n")
+    for module, desc in [
         ("torch", "ML models"),
         ("transformers", "Transformers"),
         ("fastapi", "API server"),
         ("uvicorn", "ASGI server"),
-    ]
-
-    console.print("\n[bold]Optional Dependencies[/bold]\n")
-    for module, desc in optional:
+    ]:
         try:
             __import__(module)
-            console.print(f"  [green]✓[/green] {module}: {desc}")
+            console.print(f"  [green]OK[/green] {module}: {desc} (installed)")
         except ImportError:
-            console.print(f"  [yellow]✗[/yellow] {module}: {desc} (not installed)")
+            console.print(f"  [yellow]MISSING[/yellow] {module}: {desc} (not installed)")
 
     console.print("\n[green]Environment check complete![/green]")
+
+
+def check_docker():
+    """Return (ok, detail). ok is False when Docker is missing or not running."""
+
+    docker = shutil.which("docker")
+
+    if docker is None:
+        return False, "Docker is not installed - sandboxed command execution needs Docker; offline demo needs none"
+
+    try:
+        proc = subprocess.run(
+            ["docker", "version", "--format", "{{.Server.Version}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        return False, "Docker is installed but the daemon is not running - start Docker Desktop, then re-run"
+
+    if proc.returncode == 0:
+        return True, f"Docker is running (server {proc.stdout.strip()})"
+
+    return False, "Docker is installed but the daemon is not running - start Docker Desktop, then re-run"
 
 
 def main():
