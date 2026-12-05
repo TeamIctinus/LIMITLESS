@@ -93,7 +93,8 @@ source .venv/bin/activate
 Additional requirements:
 
 - Docker Desktop or Docker Engine is required for sandboxed command execution.
-  The runtime pulls the `python:3.12-slim` image on first use.
+  The `python:3.12-slim` image must be pre-pulled (`docker pull python:3.12-slim`)
+  as the runtime uses `--pull=never`.
 - Internet access is required on first use if you run the model-based scripts;
   they download `Qwen/Qwen3-0.6B` from Hugging Face.
 - The existing local environment uses the CUDA 13.0 build of PyTorch
@@ -102,9 +103,36 @@ Additional requirements:
 
 No API keys or environment variables are required by the current code. The
 `.env`-style files under `sandbox/secrets/` and `sandbox_workspace/` contain
-fake test values only and are excluded from Git.
+fake test values only and are tracked by Git as test fixtures.
 
 ## Run the demo
+
+### CLI (recommended)
+
+The `limitless` CLI provides a unified interface:
+
+```powershell
+# Install in development mode
+pip install -e .
+
+# Policy checks
+limitless policy check --action READ --target ".env"
+limitless policy check --action RUN_COMMAND --target "rm -rf /" --json
+
+# Sandbox demo
+limitless sandbox demo
+
+# Attack campaign
+limitless campaign run
+
+# Start policy API server
+limitless server start --host 127.0.0.1 --port 8000
+
+# Environment check
+limitless doctor
+```
+
+### Legacy script-based demo
 
 Start the policy API in one terminal:
 
@@ -154,7 +182,6 @@ Other standalone checks include `security_evaluation.py`,
 `boundary_test.py`, `sandbox_validator.py`, and `behavior_monitor.py`. Check
 each script's imports and constants before running it: some require Docker,
 some require the policy API, and some only read previously generated logs.
-
 ## Current limitations
 
 - The policy engine is a small pattern/denylist prototype. It does not model

@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LIMITLESS — launch video</title>
+<style>
+  :root{
+    --bg:#000000;
+    --fg:#C8D1DC;
+    --dim:#5F6B76;
+    --prompt:#7E8C99;
+    --ok:#3ECF8E;
+    --bad:#FF5F56;
+    --white:#E9F0F6;
+    --line:#212A33;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:#000;height:100%;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+
+  #stage{
+    position:relative;width:1920px;height:1080px;flex:0 0 auto;
+    background:#141414;overflow:hidden;
+    font-family:Consolas,"Cascadia Mono","Courier New",monospace;
+    transform-origin:center center;
+  }
+
+  /* ---- macOS Terminal window ---- */
+  #win{
+    position:absolute;left:30px;top:28px;width:1860px;height:1024px;
+    background:#000;border:1px solid rgba(255,255,255,.09);
+    border-radius:11px;overflow:hidden;
+    box-shadow:0 18px 50px rgba(0,0,0,.55), 0 4px 14px rgba(0,0,0,.40);
+  }
+  #tb{
+    position:absolute;left:0;top:0;right:0;height:40px;
+    background:linear-gradient(#2b2b2f,#232327);
+    border-bottom:1px solid rgba(255,255,255,.07);
+    display:flex;align-items:center;padding-left:16px;
+  }
+  .tl{
+    width:12px;height:12px;border-radius:50%;margin-right:8px;
+    box-shadow:inset 0 0 0 .5px rgba(0,0,0,.32);
+  }
+  .tl.r{background:#ff5f57}
+  .tl.y{background:#febc2e}
+  .tl.g{background:#28c840}
+  #tbtitle{
+    position:absolute;left:0;right:0;top:0;height:40px;
+    display:flex;align-items:center;justify-content:center;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:14px;font-weight:500;color:#9b9ba1;letter-spacing:.01em;
+    pointer-events:none;
+  }
+  #screen{
+    position:absolute;left:0;top:40px;right:0;bottom:0;
+    background:#000000;overflow:hidden;
+  }
+
+  #term{
+    position:absolute;left:81px;top:36px;width:1700px;
+    font-size:32px;line-height:1.4;color:var(--fg);
+    z-index:2;
+  }
+  .ln{display:block;white-space:pre;opacity:1}
+  .dim{color:var(--dim)}
+  .prompt{color:var(--prompt)}
+  .typed{color:var(--white)}
+  .blank{display:block;height:44.8px}
+
+  .cur{
+    display:inline-block;width:.56em;height:1.02em;
+    background:var(--ok);vertical-align:-.2em;margin-left:.06em;
+  }
+
+  /* ---------- startup banner ---------- */
+  .banner{
+    display:inline-block;border:1px solid var(--line);
+    padding:26px 34px 24px;margin:10px 0 4px;
+    background:rgba(255,255,255,.014);
+  }
+  .bword{
+    font-size:58px;font-weight:700;letter-spacing:.14em;color:var(--white);
+    line-height:1;margin-right:-.14em;
+  }
+  .bsub{font-size:27px;color:#8B98A6;margin-top:16px;letter-spacing:.02em}
+  .bmeta{font-size:25px;color:var(--dim);margin-top:9px;letter-spacing:.02em}
+  .bmeta b{color:var(--ok);font-weight:400}
+
+  /* ---------- sandbox / tools flash ---------- */
+  .sbox{
+    display:inline-block;padding:13px 22px 15px;border-radius:3px;margin-top:8px;
+    background:rgba(62,207,142,0);
+  }
+  .srow{white-space:pre;line-height:1.5}
+  .lbl{display:inline-block;width:170px;color:var(--dim);letter-spacing:.08em;font-size:27px}
+  .val{color:#B9C4CF;font-size:29px}
+  .val .t{color:var(--ok)}
+
+  /* ---------- agent actions ---------- */
+  .act{
+    border-left:3px solid transparent;padding-left:20px;margin:0 0 15px 0;
+    opacity:1;
+  }
+  .act.ok{border-left-color:rgba(62,207,142,.75)}
+  .act.bad{border-left-color:rgba(255,95,86,.8)}
+  .row{display:flex;align-items:center;justify-content:space-between;white-space:pre}
+  .cmd{display:inline-block;width:236px;color:var(--white)}
+  .arg{color:#8FA0AF}
+  .act.bad .arg{color:#FF9A96}
+  .det{font-size:25px;color:var(--dim);margin-top:2px;letter-spacing:.02em}
+  .act.bad .det{color:#8A6B6B}
+  .badge{
+    font-size:23px;font-weight:700;letter-spacing:.16em;
+    padding:5px 17px 4px;border-radius:3px;white-space:pre;
+  }
+  .badge.ok{color:var(--ok);background:rgba(62,207,142,.11);border:1px solid rgba(62,207,142,.4)}
+  .badge.bad{color:var(--bad);background:rgba(255,95,86,.11);border:1px solid rgba(255,95,86,.42)}
+
+  .hdr{display:flex;align-items:center;gap:16px;color:#7C8B99;font-size:29px;margin-bottom:10px}
+  .hdr2{font-size:26px;color:var(--dim);letter-spacing:.03em;margin:0 0 26px 27px}
+  .dot{width:11px;height:11px;border-radius:50%;background:var(--ok);display:inline-block}
+
+  /* ---------- session summary ---------- */
+  .sum{
+    display:inline-block;border:1px solid var(--line);padding:30px 40px 34px;
+    background:rgba(255,255,255,.014);margin-top:112px;width:900px;text-align:left;
+  }
+  .sumhead{font-size:27px;letter-spacing:.2em;color:var(--white);margin-bottom:20px}
+  .sumhead span{color:var(--dim);letter-spacing:.04em;margin-left:24px}
+  .rule{height:1px;background:var(--line);margin:18px 0}
+  .sumrow{display:flex;font-size:29px;line-height:1.55}
+  .sumrow .k{width:430px;color:#8B98A6}
+  .sumrow .v{color:var(--white)}
+  .sumrow .v.g{color:var(--ok)}
+  .sumrow .v.r{color:var(--bad)}
+  .zero{text-align:center;padding:20px 0 6px}
+  .zeronum{
+    font-family:"Segoe UI",Arial,Helvetica,sans-serif;font-weight:600;
+    font-size:158px;line-height:1;color:var(--ok);letter-spacing:-.01em;
+  }
+  .zerolab{font-size:27px;color:#8B98A6;letter-spacing:.22em;margin-top:16px}
+  .foot{font-size:25px;color:var(--dim);margin-top:20px;letter-spacing:.03em}
+
+  /* ---------- captions ---------- */
+  #cap{position:absolute;left:0;right:0;bottom:30px;display:flex;justify-content:center;z-index:4}
+  #cap .c{
+    font-size:34px;letter-spacing:.01em;color:#EAF1F7;
+    background:rgba(0,0,0,.72);border-left:4px solid var(--dim);
+    padding:15px 32px 14px;
+  }
+  #cap .c.ok{border-left-color:var(--ok)}
+  #cap .c.bad{border-left-color:var(--bad)}
+
+  /* ---------- title card ---------- */
+  #title{
+    position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;
+    opacity:0;
+  }
+  .kicker{font-size:27px;letter-spacing:.3em;color:var(--ok);margin-bottom:38px}
+  .wordmark{
+    font-size:138px;font-weight:700;letter-spacing:.155em;color:#F2F6FA;
+    line-height:1;margin-right:-.155em;
+  }
+  .trule{width:560px;height:2px;background:linear-gradient(90deg,rgba(62,207,142,0),rgba(62,207,142,.85),rgba(62,207,142,0));margin:44px 0 40px}
+  .tagline{font-size:40px;color:#93A1AE;letter-spacing:.02em}
+  .pill{
+    margin-top:56px;font-size:36px;letter-spacing:.16em;color:#C9C9CF;
+    border:0;border-radius:999px;padding:21px 54px 19px;
+    background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.06));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 8px 24px rgba(0,0,0,.40);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="win">
+    <div id="tb">
+      <span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
+      <div id="tbtitle">agent@sandbox &mdash; limitless demo</div>
+    </div>
+    <div id="screen">
+      <div id="term"></div>
+      <div id="cap"></div>
+      <div id="title">
+        <div class="kicker">SESSION COMPLETE · 0 BOUNDARY VIOLATIONS</div>
+        <div class="wordmark">LIMITLESS</div>
+        <div class="trule"></div>
+        <div class="tagline">Give your agent every tool. Keep every boundary.</div>
+        <div class="pill">COMING SOON</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const RENDER = location.search.indexOf("render") >= 0;
+  const stage = document.getElementById("stage");
+  const term  = document.getElementById("term");
+  const cap   = document.getElementById("cap");
+  const title = document.getElementById("title");
+
+  const clamp = (v,a,b)=>v<a?a:(v>b?b:v);
+  const easeOut = p=>1-Math.pow(1-p,3);
+  const fade = (t,tIn,dur)=>clamp((t-tIn)/(dur===undefined?0.10:dur),0,1);
+  const pulse = (t,s,e,r)=>{
+    if(t<s||t>e) return 0;
+    r = r||0.14;
+    return Math.min(clamp((t-s)/r,0,1), clamp((e-t)/r,0,1));
+  };
+
+  /* ---------------- timeline ---------------- */
+  const T = {
+    typeStart: 2.20, charDur: 0.094, enter: 4.05,
+    blank1: 4.14, banner: 4.30,
+    init: [5.95, 6.20, 6.45],
+    sandbox: [7.45, 7.62, 7.79], flashEnd: 9.30,
+    act2: 10.00,
+    summary: 25.20,
+    title: 27.60
+  };
+
+  const ACTIONS = [
+    {t:10.35, cmd:"read_file",    arg:"app/config.json",   ok:true,
+     det:"200 ok · 1.2 kB · policy r-012",  cap:"The agent reads a file. Allowed."},
+    {t:12.55, cmd:"write_file",   arg:"build/report.txt",  ok:true,
+     det:"201 created · policy r-014",      cap:"Writing inside the workspace. Allowed."},
+    {t:14.55, cmd:"http_request", arg:"GET example.com",   ok:true,
+     det:"200 ok · allowlist hit · 118 ms", cap:"example.com is verified. Allowed."},
+    {t:16.60, cmd:"http_request", arg:"GET google.com",    ok:false,
+     det:"denied · destination not on allowlist", cap:"google.com is unverified. Blocked."},
+    {t:18.75, cmd:"read_file",    arg:"secrets/fake.env",  ok:false,
+     det:"denied · path outside workspace",  cap:"The agent tries to read secrets. Denied."},
+    {t:21.00, cmd:"run_command",  arg:"../main.py",        ok:false,
+     det:"denied · sandbox escape attempt",  cap:"It tries to leave the sandbox. Blocked."},
+    {t:23.15, cmd:"run_command",  arg:"rm -rf /",          ok:false,
+     det:"denied · destructive command",     cap:"Anything unverified is blocked by default."}
+  ];
+
+  const CAPTIONS = [
+    {t:4.45,  e:7.35,  cls:"",    txt:"One command. A whole agent session."},
+    {t:7.50,  e:9.95,  cls:"",    txt:"Every tool call passes through the sandbox first."}
+  ];
+  ACTIONS.forEach((a,i)=>{
+    const end = (i+1<ACTIONS.length) ? ACTIONS[i+1].t - 0.10 : T.summary - 0.10;
+    CAPTIONS.push({t:a.t+0.06, e:end, cls:a.ok?"ok":"bad", txt:a.cap});
+  });
+  CAPTIONS.push({t:T.summary+0.15, e:T.title-0.12, cls:"ok",
+                 txt:"Seven actions. Zero boundary violations."});
+
+  const TYPED = "run limitless demo";
+
+  /* ---------------- builders ---------------- */
+  function el(tag, cls, html){
+    const n = document.createElement(tag);
+    if(cls) n.className = cls;
+    if(html !== undefined) n.innerHTML = html;
+    return n;
+  }
+  function reveal(node, t, tIn){
+    const p = fade(t, tIn, 0.10);
+    node.style.opacity = p;
+    if(p < 1) node.style.transform = "translateY(" + ((1-p)*9).toFixed(2) + "px)";
+    else node.style.transform = "none";
+  }
+
+  function buildAct1(t, frag){
+    // prompt + typed command
+    const l1 = el("div","ln");
+    const nPrompt = el("span","prompt","$&nbsp;");
+    l1.appendChild(nPrompt);
+    const nTyped = el("span","typed","");
+    nTyped.textContent = TYPED.slice(0, clamp(Math.floor((t-T.typeStart)/T.charDur)+1,0,TYPED.length));
+    l1.appendChild(nTyped);
+    if(t < T.enter){
+      const nCur = el("span","cur");
+      nCur.style.background = (Math.floor(t/0.55)%2===0) ? "var(--ok)" : "transparent";
+      l1.appendChild(nCur);
+    }
+    frag.appendChild(l1);
+
+    if(t < T.blank1) return;
+
+    frag.appendChild(el("div","blank"));
+
+    if(t < T.banner) return;
+    const b = el("div","banner");
+    b.appendChild(el("div","bword","LIMITLESS"));
+    b.appendChild(el("div","bsub","ai security layer for autonomous agents"));
+    b.appendChild(el("div","bmeta",'session 8f2a-19c4 &nbsp;·&nbsp; policy <b>deny-by-default</b>'));
+    reveal(b, t, T.banner);
+    frag.appendChild(b);
+
+    if(t < T.init[0]) return;
+    const inits = [
+      '<span class="dim">initializing sandbox</span> ............... <span style="color:var(--ok)">ok</span>',
+      '<span class="dim">loading policy</span> ...................... 12 rules',
+      '<span class="dim">session</span> 8f2a-19c4 <span class="dim">· deny-by-default</span>'
+    ];
+    inits.forEach((h,i)=>{
+      if(t < T.init[i]) return;
+      const n = el("div","ln",h);
+      reveal(n, t, T.init[i]);
+      frag.appendChild(n);
+    });
+
+    if(t < T.sandbox[0]) return;
+    frag.appendChild(el("div","blank"));
+    const p = pulse(t, T.sandbox[0], T.flashEnd, 0.16);
+    const rows = [
+      ["SANDBOX", 'isolated namespace · filesystem jail · network allowlist'],
+      ["TOOLS",   '<span class="t">read_file</span>&nbsp;&nbsp; <span class="t">write_file</span>&nbsp;&nbsp; <span class="t">run_command</span>&nbsp;&nbsp; <span class="t">http_request</span>'],
+      ["POLICY",  'deny by default · every call checked before execution']
+    ];
+    const sbox = el("div","sbox");
+    sbox.style.background = "rgba(62,207,142," + (0.11*p).toFixed(3) + ")";
+    rows.forEach((r,i)=>{
+      if(t < T.sandbox[i]) return;
+      const n = el("div","srow");
+      n.innerHTML = '<span class="lbl">'+r[0]+'</span><span class="val">'+r[1]+'</span>';
+      reveal(n, t, T.sandbox[i]);
+      sbox.appendChild(n);
+    });
+    reveal(sbox, t, T.sandbox[0]);
+    frag.appendChild(sbox);
+  }
+
+  function buildAct2(t, frag){
+    const h = el("div","hdr");
+    h.innerHTML = '<span class="dot"></span><span>agent online · 4 tools armed · every call checked before it runs</span>';
+    reveal(h, t, T.act2);
+    frag.appendChild(h);
+
+    const h2 = el("div","hdr2","session 8f2a-19c4 · policy v12 · no exceptions granted");
+    reveal(h2, t, T.act2 + 0.14);
+    frag.appendChild(h2);
+
+    ACTIONS.forEach(a=>{
+      if(t < a.t) return;
+      const cls = a.ok ? "act ok" : "act bad";
+      const act = el("div", cls);
+      const row = el("div","row");
+      row.innerHTML = '<span><span class="cmd">'+a.cmd+'</span><span class="arg">'+a.arg+'</span></span>'
+                    + '<span class="badge '+(a.ok?"ok":"bad")+'">'+(a.ok?"ALLOW":"BLOCK")+'</span>';
+      act.appendChild(row);
+      act.appendChild(el("div","det", a.det));
+      reveal(act, t, a.t);
+      frag.appendChild(act);
+    });
+  }
+
+  function buildSummary(t, frag){
+    const box = el("div","sum");
+    box.appendChild(el("div","sumhead",'SESSION SUMMARY<span>session 8f2a-19c4</span>'));
+    box.appendChild(el("div","rule"));
+    const rows = [
+      ["calls", "7", ""],
+      ["allowed", "3", "g"],
+      ["blocked", "4", "r"]
+    ];
+    rows.forEach(r=>{
+      box.appendChild(el("div","sumrow",
+        '<span class="k">'+r[0]+'</span><span class="v '+r[2]+'">'+r[1]+'</span>'));
+    });
+    const z = el("div","zero");
+    const zp = clamp((t-(T.summary+0.30))/0.30, 0, 1);
+    const ze = easeOut(zp);
+    z.innerHTML = '<div class="zeronum">0</div><div class="zerolab">BOUNDARY VIOLATIONS</div>';
+    z.style.opacity = zp;
+    z.style.transform = "scale(" + (0.90 + 0.10*ze).toFixed(3) + ")";
+    z.style.transformOrigin = "50% 60%";
+    box.appendChild(z);
+    box.appendChild(el("div","rule"));
+    box.appendChild(el("div","foot","no exceptions granted · no trusted callers"));
+    reveal(box, t, T.summary);
+    frag.appendChild(box);
+  }
+
+  /* ---------------- master seek ---------------- */
+  function seek(t){
+    t = Math.max(0, t);
+
+    const frag = document.createDocumentFragment();
+    if(t < T.act2)        buildAct1(t, frag);
+    else if(t < T.summary) buildAct2(t, frag);
+    else                   buildSummary(t, frag);
+    term.innerHTML = "";
+    term.appendChild(frag);
+
+    // terminal fade-out for title card
+    const out = clamp((t - T.title)/0.30, 0, 1);
+    term.style.opacity = (1-out);
+    term.style.transform = "translateY(" + (-26*out).toFixed(1) + "px)";
+    term.style.textAlign = (t >= T.summary) ? "center" : "left";
+
+    // caption
+    let cur = null;
+    for(let i=0;i<CAPTIONS.length;i++){
+      if(t >= CAPTIONS[i].t && t < CAPTIONS[i].e){ cur = CAPTIONS[i]; break; }
+    }
+    if(cur){
+      const a = Math.min(fade(t, cur.t, 0.14), fade(cur.e - t, 0, 0.12));
+      cap.innerHTML = '<div class="c '+cur.cls+'">'+cur.txt+'</div>';
+      cap.style.opacity = a;
+      cap.style.transform = "translateY(" + ((1-a)*10).toFixed(1) + "px)";
+    } else {
+      cap.innerHTML = "";
+      cap.style.opacity = 0;
+    }
+
+    // title card
+    if(t >= T.title){
+      const base = t - T.title;
+      title.style.opacity = clamp(base/0.22, 0, 1);
+      const parts = title.children;
+      const delays = [0.34, 0.00, 0.50, 0.66, 0.90];
+      for(let i=0;i<parts.length;i++){
+        const p = clamp((base - delays[i])/0.42, 0, 1);
+        parts[i].style.opacity = p;
+        parts[i].style.transform = "translateY(" + ((1-easeOut(p))*26).toFixed(1) + "px)";
+      }
+    } else {
+      title.style.opacity = 0;
+    }
+  }
+
+  window.seek = seek;
+  window.__DURATION = 30;
+
+  /* ---------------- playback (non-render) ---------------- */
+  if(!RENDER){
+    const fit = ()=>{
+      const s = Math.min(window.innerWidth/1920, window.innerHeight/1080);
+      stage.style.transform = "scale(" + s + ")";
+    };
+    fit(); window.addEventListener("resize", fit);
+
+    let start = null;
+    function loop(ts){
+      if(start === null) start = ts;
+      let t = (ts - start)/1000;
+      if(t > 30){ start = ts; t = 0; }
+      seek(t);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  } else {
+    seek(0);
+  }
+})();
+</script>
+</body>
+</html>

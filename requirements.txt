@@ -5,6 +5,7 @@
 
 fastapi==0.141.1
 uvicorn==0.53.0
+websockets==17.4  # WebSocket backend required by uvicorn for /ws/events
 pydantic==2.13.5
 requests==2.34.2
 certifi==2026.7.22
