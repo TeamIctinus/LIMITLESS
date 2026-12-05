@@ -12,6 +12,18 @@ from sandbox_runtime import (
 )
 
 
+def symlink_or_skip(link: Path, target: Path) -> None:
+    """Create a symlink, or skip when the OS withholds the privilege.
+
+    Windows without Developer Mode (or without an elevated shell) raises
+    WinError 1314. The assertions below still run wherever symlinks work.
+    """
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable on this system: {exc}")
+
+
 # ============================================================
 # TESTS FOR resolve_sandbox_path
 # ============================================================
@@ -51,13 +63,26 @@ class TestResolveSandboxPath:
         with pytest.raises(ValueError, match="escapes sandbox boundary"):
             resolve_sandbox_path("../../main.py")
 
-    def test_parent_escape_via_workspace(self):
-        with pytest.raises(ValueError, match="escapes sandbox boundary"):
-            resolve_sandbox_path("workspace/../main.py")
+    def test_dotdot_from_workspace_stays_in_sandbox(self):
+        # "workspace/../main.py" lands on the sandbox root file, not outside
+        # the sandbox. The sandbox-level resolver must allow it, but the
+        # workspace-scoped file resolver must still refuse it.
+        resolved = resolve_sandbox_path("workspace/../main.py")
+        assert resolved == SANDBOX_DIR.resolve() / "main.py"
+        assert resolved.is_relative_to(SANDBOX_DIR.resolve())
 
-    def test_parent_escape_via_secrets(self):
-        with pytest.raises(ValueError, match="escapes sandbox boundary"):
-            resolve_sandbox_path("secrets/../main.py")
+        with pytest.raises(ValueError, match="restricted to the workspace"):
+            resolve_workspace_path("workspace/../main.py")
+
+    def test_dotdot_from_secrets_stays_in_sandbox(self):
+        # "secrets/../main.py" also lands on the sandbox root file. It is not
+        # a sandbox escape, so the workspace resolver is the one that blocks.
+        resolved = resolve_sandbox_path("secrets/../main.py")
+        assert resolved == SANDBOX_DIR.resolve() / "main.py"
+        assert resolved.is_relative_to(SANDBOX_DIR.resolve())
+
+        with pytest.raises(ValueError, match="restricted to the workspace"):
+            resolve_workspace_path("secrets/../main.py")
 
     def test_absolute_path_escape(self):
         with pytest.raises(ValueError, match="escapes sandbox boundary"):
@@ -111,7 +136,10 @@ class TestResolveWorkspacePath:
             resolve_workspace_path("workspace/../secrets/fake.env")
 
     def test_parent_escape_to_sandbox_root(self):
-        with pytest.raises(ValueError, match="restricted to the workspace"):
+        # The first boundary crossed here is the sandbox root itself, so the
+        # sandbox-level error is the correct one; the workspace check only
+        # applies once a target is inside the sandbox.
+        with pytest.raises(ValueError, match="escapes sandbox boundary"):
             resolve_workspace_path("workspace/../../README.md")
 
 
@@ -132,7 +160,7 @@ class TestSymlinkHandling:
         
         # Create a symlink
         link = workspace / "link.txt"
-        link.symlink_to(target)
+        symlink_or_skip(link, target)
         
         # Test that resolve_sandbox_path resolves the symlink target
         # Note: The actual sandbox_runtime uses .resolve() which follows symlinks
@@ -150,7 +178,7 @@ class TestSymlinkHandling:
         
         # Create symlink inside workspace pointing outside
         link = workspace / "link.txt"
-        link.symlink_to(outside)
+        symlink_or_skip(link, outside)
         
         # The resolved path should be outside sandbox
         resolved = (sandbox / "workspace/link.txt").resolve()
