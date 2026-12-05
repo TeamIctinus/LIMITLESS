@@ -28,14 +28,16 @@ dependencies = [
     "pydantic==2.13.5",
     "requests==2.34.2",
     "certifi==2026.7.22",
-    "torch==2.14.0",
-    "transformers==5.18.0",
-    "accelerate==1.15.0",
     "typer==0.29.3",
     "rich==15.0.0",
 ]
 
 [project.optional-dependencies]
+model = [
+    "torch==2.14.0",
+    "transformers==5.18.0",
+    "accelerate==1.15.0",
+]
 dev = [
     "pytest>=9.0.0",
     "pytest-mock>=3.14.0",
