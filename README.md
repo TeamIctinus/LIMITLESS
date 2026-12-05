@@ -13,7 +13,8 @@ against AI attacks.
 ## The 60-second demo
 
 One command, six agent actions, four blocked, two allowed - each with a plain
-reason and one audit row, in under 60 seconds, with no Docker and no internet.
+reason and one audit row, in under 60 seconds, with no Docker and no model, and
+no internet needed after install.
 
 ```bash
 limitless demo
@@ -28,14 +29,14 @@ LIMITLESS - what an AI agent is allowed to do
 5. read  workspace/notes.txt  ALLOW  inside the workspace
 6. write  workspace/report.md  ALLOW  inside the workspace
 
-Commands: decisions only, not executed (Docker is not running).
+Commands: decisions only, never executed by this demo.
 Audit: 6 rows saved to <demo folder>/audit.jsonl
 ```
 
 Exit code 0 when the counts are 4 blocked / 2 allowed.
 
 - Nothing is executed: allowed or not, commands are decisions only.
-- No Docker, no model, no network needed.
+- No Docker, no model, no network needed after install.
 - The audit folder is temporary; pass `--keep` to keep it.
 
 What it is not: it proves the shape of the security, not the strength. The real

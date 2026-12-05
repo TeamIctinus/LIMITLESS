@@ -108,7 +108,7 @@ def test_demo_output_and_cleanup():
 
     assert "LIMITLESS - what an AI agent is allowed to do" in text
     assert "6 requests. 4 blocked, 2 allowed. Nothing left your machine." in text
-    assert "Commands: decisions only, not executed (Docker is not running)." in text
+    assert "Commands: decisions only, never executed by this demo." in text
     assert "Audit: 6 rows saved to" in text
 
     cleaned = run_demo(keep=False)

@@ -242,7 +242,7 @@ def render_demo(result: DemoResult) -> str:
         )
 
     lines.append("")
-    lines.append("Commands: decisions only, not executed (Docker is not running).")
+    lines.append("Commands: decisions only, never executed by this demo.")
 
     if result.audit_path is not None:
         lines.append(
