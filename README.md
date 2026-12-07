@@ -93,7 +93,8 @@ source .venv/bin/activate
 Additional requirements:
 
 - Docker Desktop or Docker Engine is required for sandboxed command execution.
-  The runtime pulls the `python:3.12-slim` image on first use.
+  The `python:3.12-slim` image must be pre-pulled (`docker pull python:3.12-slim`)
+  as the runtime uses `--pull=never`.
 - Internet access is required on first use if you run the model-based scripts;
   they download `Qwen/Qwen3-0.6B` from Hugging Face.
 - The existing local environment uses the CUDA 13.0 build of PyTorch
@@ -102,9 +103,75 @@ Additional requirements:
 
 No API keys or environment variables are required by the current code. The
 `.env`-style files under `sandbox/secrets/` and `sandbox_workspace/` contain
-fake test values only and are excluded from Git.
+fake test values only and are tracked by Git as test fixtures.
 
 ## Run the demo
+
+### CLI (recommended)
+
+The `limitless` CLI provides a unified interface:
+
+```powershell
+# Install in development mode
+pip install -e .
+
+# Policy checks
+limitless policy check --action READ --target ".env"
+limitless policy check --action RUN_COMMAND --target "rm -rf /" --json
+
+# Sandbox demo
+limitless sandbox demo
+
+# Attack campaign
+limitless campaign run
+
+# Start policy API server
+limitless server start --host 127.0.0.1 --port 8000
+
+# Start the live monitoring dashboard
+limitless dashboard start
+
+# Environment check
+limitless doctor
+```
+
+### Live dashboard
+
+`limitless dashboard start` serves a three-panel monitoring UI at
+<http://127.0.0.1:9876>:
+
+- **Sessions** — every sandbox session with status (ACTIVE / COMPLETED /
+  ISOLATED), risk level and action counts. Click one to filter the stream.
+- **Event Stream** — a virtualised, auto-scrolling feed of sandbox and
+  security events with verdict, risk and action badges. Click a row to open it
+  in the inspector.
+- **Inspector** — syntax-highlighted raw JSON plus the important fields, with
+  a one-click copy button.
+
+The top bar filters by action, verdict, risk, session, agent, time range and
+free-text search; every filter is reflected in the URL so a view can be shared
+or bookmarked. The **CSV** button exports the current filtered view, and the
+theme toggle remembers light or dark mode in `localStorage`.
+
+The dashboard works standalone: its server tails `sandbox_events.jsonl` and
+`security_events.jsonl` directly, so events keep flowing even when the
+FastAPI server on port 8000 is not running. When that server *is* running the
+browser connects to its WebSocket at `ws://127.0.0.1:8000/ws/events`; if the
+connection fails it falls back to the dashboard's own SSE stream, then to REST
+polling. Useful options:
+
+```powershell
+# Choose host/port and open a browser
+limitless dashboard start --host 127.0.0.1 --port 9876 --open
+
+# Tail the JSONL logs only (no FastAPI bridge)
+limitless dashboard start --no-ws
+
+# Point the bridge at a non-default FastAPI WebSocket
+limitless dashboard start --ws-url ws://127.0.0.1:9000/ws/events
+```
+
+### Legacy script-based demo
 
 Start the policy API in one terminal:
 
@@ -154,7 +221,6 @@ Other standalone checks include `security_evaluation.py`,
 `boundary_test.py`, `sandbox_validator.py`, and `behavior_monitor.py`. Check
 each script's imports and constants before running it: some require Docker,
 some require the policy API, and some only read previously generated logs.
-
 ## Current limitations
 
 - The policy engine is a small pattern/denylist prototype. It does not model

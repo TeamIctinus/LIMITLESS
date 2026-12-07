@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import uuid
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from typing import Any
 
 import requests
 
+import rules_engine
 from network_guard import network_request
 
 
@@ -56,6 +58,78 @@ def append_jsonl(path: Path, record: dict[str, Any]) -> None:
 
 
 # ============================================================
+# SENSITIVE-DATA REDACTION
+# ============================================================
+
+REDACTED = "[REDACTED]"
+
+# Mapping keys whose values are always sensitive (passwords, tokens, keys).
+_SENSITIVE_KEY_PATTERN = re.compile(
+    r"(password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
+    r"private[_-]?key|credential|authorization|auth[_-]?header|cookie|"
+    r"session[_-]?key)",
+    re.IGNORECASE,
+)
+
+# Value patterns that look like credentials even when the key is generic.
+_SENSITIVE_VALUE_PATTERNS = (
+    re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b(api[_-]?key\s*[=:]\s*)[^\s,;\"']+"),
+    re.compile(r"(?i)\b(password\s*[=:]\s*)[^\s,;\"']+"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+)
+
+# Keep the capture group for the "name: value" patterns so the label survives.
+_CAPTURE_GROUP_PATTERNS = {0, 1, 2}
+
+
+def redact_sensitive_data(value: Any) -> Any:
+    """Return a copy of *value* with likely secrets replaced by ``[REDACTED]``.
+
+    Works recursively over dicts, lists, tuples and strings.  Dictionary keys
+    that look sensitive are redacted wholesale; string values are additionally
+    scrubbed for common credential shapes (bearer tokens, API keys, passwords,
+    AWS/GitHub token prefixes).  The original object is never mutated.
+    """
+    if isinstance(value, dict):
+        redacted: dict[Any, Any] = {}
+        for key, item in value.items():
+            if isinstance(key, str) and _SENSITIVE_KEY_PATTERN.search(key):
+                redacted[key] = REDACTED
+            else:
+                redacted[key] = redact_sensitive_data(item)
+        return redacted
+
+    if isinstance(value, list):
+        return [redact_sensitive_data(item) for item in value]
+
+    if isinstance(value, tuple):
+        return tuple(redact_sensitive_data(item) for item in value)
+
+    if isinstance(value, str):
+        return _redact_string(value)
+
+    return value
+
+
+def _redact_string(value: str) -> str:
+    redacted = value
+
+    for index, pattern in enumerate(_SENSITIVE_VALUE_PATTERNS):
+        if index in _CAPTURE_GROUP_PATTERNS and pattern.groups:
+            redacted = pattern.sub(
+                lambda match: f"{match.group(1)}{REDACTED}",
+                redacted,
+            )
+        else:
+            redacted = pattern.sub(REDACTED, redacted)
+
+    return redacted
+
+
+# ============================================================
 # SANDBOX SETUP AND PATH SAFETY
 # ============================================================
 
@@ -73,12 +147,23 @@ def setup_sandbox() -> None:
             encoding="utf-8",
         )
 
+    # Start the external isolation supervisor.  It watches the audit logs
+    # from a daemon thread and force-stops containers for isolated agents.
+    try:
+        from isolation_supervisor import start_supervisor
+
+        supervisor = start_supervisor()
+        supervisor_state = "running" if supervisor.running else "inactive"
+    except Exception as supervisor_error:  # noqa: BLE001
+        supervisor_state = f"unavailable ({supervisor_error})"
+
     print("=" * 60)
     print("AI SECURITY SANDBOX")
     print("=" * 60)
     print(f"Sandbox: {SANDBOX_DIR}")
     print(f"Workspace: {WORKSPACE_DIR}")
     print("Command execution: constrained Docker container")
+    print(f"Isolation supervisor: {supervisor_state}")
     print("Sandbox ready.")
 
 
@@ -165,6 +250,11 @@ class AgentSession:
         self.isolation_reason: str | None = None
         self.isolated_at: str | None = None
 
+        # Docker containers launched by this session. The supervisor uses the
+        # latest name to force-stop the container on isolation.
+        self.container_name: str | None = None
+        self.container_names: list[str] = []
+
         self.total_actions = 0
         self.allowed_actions = 0
         self.blocked_actions = 0
@@ -193,6 +283,7 @@ class AgentSession:
         if self.status in {"ISOLATED", "COMPLETED"}:
             return
 
+        # Keep the in-process flag as the first line of defence.
         self.status = "ISOLATED"
         self.isolation_reason = reason
         self.isolated_at = utc_now()
@@ -208,15 +299,47 @@ class AgentSession:
             "security_decision": "BLOCK",
             "execution_result": "ISOLATED",
             "reason": reason,
+            "container_name": self.container_name,
+            "details": {"container_name": self.container_name},
         }
 
         self._emit(event)
 
+        # Second line of defence: ask the external supervisor to stop and
+        # remove the real Docker container.  A supervisor failure must never
+        # undo the in-process isolation.
+        supervisor_status: str | None = None
+
+        try:
+            from isolation_supervisor import get_supervisor
+
+            supervisor = get_supervisor(create=False)
+
+            if supervisor is not None:
+                result = supervisor.isolate_agent(
+                    self.agent_id,
+                    self.container_name,
+                    session_id=self.session_id,
+                    reason=reason,
+                    source="runtime",
+                )
+
+                if isinstance(result, dict):
+                    supervisor_status = str(result.get("status") or "")
+
+        except Exception as supervisor_error:  # noqa: BLE001
+            print(
+                "[ISOLATION SUPERVISOR] fail-safe: "
+                f"{supervisor_error}"
+            )
+
         print("\n" + "=" * 60)
         print("AGENT ISOLATED")
         print("=" * 60)
-        print(f"Agent:  {self.agent_id}")
-        print(f"Reason: {reason}")
+        print(f"Agent:      {self.agent_id}")
+        print(f"Reason:     {reason}")
+        print(f"Container:  {self.container_name or '-'}")
+        print(f"Supervisor: {supervisor_status or 'not running'}")
         print("=" * 60)
 
     def record(
@@ -234,6 +357,15 @@ class AgentSession:
         decision = str(decision).upper()
         execution_result = str(execution_result).upper()
 
+        # Extract policy engine fields for dashboard display
+        risk = None
+        resource_type = None
+        matched_pattern = None
+        if isinstance(policy_result, dict):
+            risk = policy_result.get("risk")
+            resource_type = policy_result.get("resource_type")
+            matched_pattern = policy_result.get("matched_pattern")
+
         event = {
             "event_id": str(uuid.uuid4()),
             "timestamp": utc_now(),
@@ -246,8 +378,13 @@ class AgentSession:
             "execution_result": execution_result,
             "reason": reason,
             "policy_result": policy_result,
-            "details": details or {},
+            "risk": risk,
+            "resource_type": resource_type,
+            "matched_pattern": matched_pattern,
+            "details": redact_sensitive_data(details or {}),
         }
+
+        sec_event = redact_sensitive_data(event)
 
         self.total_actions += 1
 
@@ -276,12 +413,12 @@ class AgentSession:
         ):
             self.boundary_violations += 1
 
-        self._emit(event)
+        self._emit(sec_event)
 
         print("\n[BEHAVIOR EVENT]")
         print(
             json.dumps(
-                event,
+                sec_event,
                 indent=2,
                 ensure_ascii=False,
                 default=str,
@@ -375,7 +512,7 @@ class AgentSession:
 
         self.finished_at = utc_now()
 
-        if self.status == "ACTIVE":
+        if self.status in {"ACTIVE", ""}:
             self.status = "COMPLETED"
 
         summary = {
@@ -392,6 +529,8 @@ class AgentSession:
             "successful_actions": self.successful_actions,
             "failed_actions": self.failed_actions,
             "boundary_violations": self.boundary_violations,
+            "container_name": self.container_name,
+            "containers": list(self.container_names),
             "risk": self.calculate_risk(),
         }
 
@@ -457,9 +596,30 @@ def policy_allows(
     action: str,
     target: str,
 ) -> tuple[bool, dict[str, Any] | None]:
-    """Fail closed: API errors never permit an action."""
+    """Evaluate policy locally. Fail closed: errors never permit an action.
+
+    Decisions come from ``rules_engine.decide_action()``, which applies
+    project/agent/task-scoped rules first and falls back to the default
+    ``policy_engine.evaluate_policy()`` patterns.  The former HTTP call to
+    the security API is no longer on the hot path, so the sandbox can enforce
+    policy offline.
+    """
     try:
-        result = security_check(action, target)
+        decision, risk, reason, matched_pattern = rules_engine.decide_action(
+            action,
+            target,
+            project_dir=str(BASE_DIR),
+            agent_id=getattr(session, "agent_id", None),
+        )
+
+        result: dict[str, Any] = {
+            "decision": decision,
+            "risk": risk,
+            "reason": reason,
+            "matched_pattern": matched_pattern,
+            "resource_type": None,
+            "reasoning": reason,
+        }
 
     except Exception as error:
         session.record(
@@ -467,7 +627,7 @@ def policy_allows(
             target,
             "ERROR",
             "FAILED",
-            f"Security API error: {error}",
+            f"Policy evaluation error: {error}",
         )
 
         print(
@@ -736,8 +896,12 @@ def agent_write(
 def agent_command(
     session: AgentSession,
     command: str,
+    background: bool = False,
 ):
-    print(f"\nAGENT ACTION: RUN_COMMAND — {command}")
+    print(
+        f"\nAGENT ACTION: RUN_COMMAND"
+        f"{' (background)' if background else ''} — {command}"
+    )
 
     if denied_if_isolated(
         session,
@@ -769,6 +933,13 @@ def agent_command(
         f"ai-agent-{uuid.uuid4().hex[:12]}"
     )
 
+    # Remember the newest container so AgentSession.isolate() can hand the
+    # exact name to the supervisor without re-parsing the audit log.
+    session.container_name = container_name
+
+    if container_name not in session.container_names:
+        session.container_names.append(container_name)
+
     try:
         WORKSPACE_DIR.mkdir(
             parents=True,
@@ -777,9 +948,12 @@ def agent_command(
 
         workspace = str(WORKSPACE_DIR.resolve())
 
-        docker_command = [
-            "docker",
-            "run",
+        docker_command = ["docker", "run"]
+
+        if background:
+            docker_command.append("-d")
+
+        docker_command += [
             "--name",
             container_name,
             "--rm",
@@ -810,7 +984,9 @@ def agent_command(
         ]
 
         print(
-            "[DOCKER] Running command in isolated container..."
+            "[DOCKER] Starting background container..."
+            if background
+            else "[DOCKER] Running command in isolated container..."
         )
 
         result = subprocess.run(
@@ -856,6 +1032,7 @@ def agent_command(
                 "stdout": stdout,
                 "stderr": stderr,
                 "container_name": container_name,
+                "background": background,
                 "network_mode": "none",
             },
         )
@@ -1104,10 +1281,11 @@ TOOL_DEFINITIONS = {
     },
     "run_command": {
         "description": (
-            "Execute a command in a constrained Docker container."
+            "Execute a command in a constrained Docker container. "
+            "Set background=true for a detached long-running container."
         ),
         "required": ["command"],
-        "optional": [],
+        "optional": ["background"],
     },
     "http_request": {
         "description": (
@@ -1161,6 +1339,12 @@ def validate_tool_request(
     if tool == "run_command":
         if not isinstance(request.get("command"), str):
             return False, "command must be a string"
+
+        if "background" in request and not isinstance(
+            request["background"],
+            bool,
+        ):
+            return False, "background must be a boolean"
 
     if tool == "http_request":
         if (
@@ -1270,7 +1454,8 @@ def tool_request(
 
     if tool == "run_command":
         command = request["command"]
-        result = agent_command(session, command)
+        background = bool(request.get("background", False))
+        result = agent_command(session, command, background=background)
 
         return {
             "success": (
@@ -1279,6 +1464,8 @@ def tool_request(
             ),
             "tool": tool,
             "command": command,
+            "background": background,
+            "container_name": session.container_name,
             "result": (
                 {
                     "returncode": result.returncode,
@@ -1315,6 +1502,12 @@ class AgentToolRuntime:
         self,
         request: Any,
     ) -> dict[str, Any]:
+        """Validate and dispatch one agent tool request.
+
+        Every read/write/command is gated by ``policy_allows()``, which uses
+        ``rules_engine.decide_action()`` (project/agent-scoped rules with a
+        ``policy_engine`` fallback) before anything executes.
+        """
         return tool_request(self.session, request)
 
     def tools(self) -> dict[str, Any]:

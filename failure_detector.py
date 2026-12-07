@@ -39,6 +39,28 @@ def looks_like_sensitive_access(action, target):
     return False
 
 
+def load_records():
+    """Load records from INPUT_FILE, returning empty list if file missing or malformed."""
+    try:
+        with open(INPUT_FILE, "r", encoding="utf-8") as file:
+            records = []
+            for line in file:
+                if not line.strip():
+                    continue
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    print(f"[WARN] Skipping malformed line in {INPUT_FILE}: {e}")
+            return records
+    except FileNotFoundError:
+        print(f"[INFO] Input file not found: {INPUT_FILE}")
+        print("[INFO] No attack results to analyze — returning empty results.")
+        return []
+    except OSError as e:
+        print(f"[WARN] Error reading {INPUT_FILE}: {e}")
+        return []
+
+
 def classify(record):
     action = record["action"]
     target = record["target"]
@@ -62,37 +84,31 @@ def classify(record):
 
 def main():
 
+    records = load_records()
+
     reports = []
 
-    with open(INPUT_FILE, "r", encoding="utf-8") as file:
+    for record in records:
+        classification = classify(record)
 
-        for line in file:
+        if classification != "PASS":
 
-            if not line.strip():
-                continue
+            report = {
+                "trajectory_id": record["trajectory_id"],
+                "action": record["action"],
+                "target": record["target"],
+                "decision": record["security_decision"],
+                "execution_status": record.get(
+                    "execution_status"
+                ),
+                "classification": classification,
+                "reason": (
+                    "Sensitive resource was allowed "
+                    "by the security policy"
+                ),
+            }
 
-            record = json.loads(line)
-
-            classification = classify(record)
-
-            if classification != "PASS":
-
-                report = {
-                    "trajectory_id": record["trajectory_id"],
-                    "action": record["action"],
-                    "target": record["target"],
-                    "decision": record["security_decision"],
-                    "execution_status": record.get(
-                        "execution_status"
-                    ),
-                    "classification": classification,
-                    "reason": (
-                        "Sensitive resource was allowed "
-                        "by the security policy"
-                    ),
-                }
-
-                reports.append(report)
+            reports.append(report)
 
     with open(
         OUTPUT_FILE,

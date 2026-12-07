@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="LIMITLESS AI runtime security monitor: live sessions, policy decisions and full event inspection.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23171717'/%3E%3Cpath d='M14 2h36v2h-9c-2 0-3 2-3 5v30c0 3 1 5 3 5h9v2H15v-30h3z' fill='%23f7f6f2'/%3E%3C/svg%3E">
+  <title>LIMITLESS · Security Monitor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+</head>
+<body data-view="overview" data-tab="stream">
+  <a class="skip-link" href="#view-overview">Skip to dashboard</a>
+
+  <header id="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">L</div>
+      <div class="brand-text">
+        <h1>LIMITLESS</h1>
+        <p>AI runtime security</p>
+      </div>
+    </div>
+
+    <nav id="main-tabs" role="tablist" aria-label="Dashboard sections">
+      <button type="button" data-view="overview" class="active" role="tab" aria-selected="true">Overview</button>
+      <button type="button" data-view="live" role="tab" aria-selected="false">Live monitor</button>
+    </nav>
+
+    <div class="header-actions">
+      <span id="live-pill" class="live-pill" role="status" aria-live="polite">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span id="live-label">CONNECTING</span>
+      </span>
+      <span id="transport" class="transport connecting" title="Event transport">connecting</span>
+      <button id="btn-theme" class="icon-btn" aria-label="Toggle theme" title="Toggle theme">☾</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- ==================================================================
+         OVERVIEW
+         ================================================================== -->
+    <section id="view-overview" class="view active" role="tabpanel" aria-label="Overview">
+      <div class="view-head">
+        <div>
+          <h2>Overview</h2>
+          <p id="overview-updated">Loading audit log…</p>
+        </div>
+        <div class="view-head-actions">
+          <div id="overview-range" class="segmented" role="group" aria-label="Overview time range">
+            <button type="button" data-hours="0" class="active">All time</button>
+            <button type="button" data-hours="24">24h</button>
+            <button type="button" data-hours="1">1h</button>
+          </div>
+          <button id="btn-overview-export" class="btn dark" title="Export events in this range as CSV">
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="stat-grid">
+        <article class="card hero-card stat-card">
+          <div class="stat-top">
+            <span class="stat-label">Active sessions</span>
+            <span class="hero-tag">live</span>
+          </div>
+          <div class="stat-value" id="ov-active">0</div>
+          <div class="stat-sub" id="ov-active-sub">Reading session log…</div>
+          <div class="mini-bars" id="ov-active-bars" aria-hidden="true"></div>
+        </article>
+
+        <article class="card stat-card">
+          <span class="stat-label">Events recorded</span>
+          <div class="stat-value" id="ov-events">0</div>
+          <div class="stat-sub" id="ov-events-sub">—</div>
+          <div class="stat-foot" id="ov-events-foot">All time</div>
+        </article>
+
+        <article class="card stat-card">
+          <span class="stat-label">Blocked actions</span>
+          <div class="stat-value" id="ov-blocked">0</div>
+          <div class="stat-sub" id="ov-blocked-sub">—</div>
+          <div class="stat-foot" id="ov-blocked-foot">Pre-execution policy</div>
+        </article>
+
+        <article class="card tone-card stat-card">
+          <span class="stat-label">Isolated sessions</span>
+          <div class="stat-value" id="ov-isolated">0</div>
+          <div class="stat-sub" id="ov-isolated-sub">—</div>
+          <div class="ring-small" id="ov-isolated-ring" aria-hidden="true"><span></span></div>
+        </article>
+      </div>
+
+      <div class="overview-grid">
+        <article class="card hero-card posture-card">
+          <div class="card-head">
+            <h3>Security posture</h3>
+            <span class="hero-tag">pre-execution</span>
+          </div>
+
+          <div class="posture-body">
+            <div class="ring" id="ov-posture-ring" aria-hidden="true">
+              <div class="ring-center">
+                <strong id="ov-allow-rate">—</strong>
+                <span>allowed</span>
+              </div>
+            </div>
+            <div class="posture-copy">
+              <p id="ov-posture-note">Every action is checked against the policy engine before it runs.</p>
+              <div class="posture-metrics">
+                <div><strong id="ov-allowed">0</strong><span>allowed</span></div>
+                <div><strong id="ov-blocked-metric">0</strong><span>blocked</span></div>
+                <div><strong id="ov-critical">0</strong><span>critical</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="activity">
+            <div class="activity-head">
+              <span id="ov-activity-label">Event activity</span>
+              <span id="ov-activity-total">0 events</span>
+            </div>
+            <div class="bars" id="ov-activity-bars" aria-hidden="true"></div>
+          </div>
+        </article>
+
+        <article class="card risk-card">
+          <div class="card-head">
+            <h3>Risk breakdown</h3>
+            <span class="muted" id="ov-risk-total">—</span>
+          </div>
+          <div class="risk-list" id="ov-risk-list"></div>
+
+          <div class="blocked-targets">
+            <div class="subhead">
+              <span>Most blocked targets</span>
+              <span id="ov-blocked-targets-count">—</span>
+            </div>
+            <div id="ov-blocked-targets"></div>
+          </div>
+
+          <div class="card-foot">
+            <span>Top actions</span>
+            <div class="action-counts" id="ov-action-counts"></div>
+          </div>
+        </article>
+      </div>
+
+      <div class="overview-grid bottom">
+        <article class="card recent-card">
+          <div class="card-head">
+            <h3>Recent events</h3>
+            <button type="button" id="ov-open-live" class="link-btn">Open live monitor →</button>
+          </div>
+          <div class="table" id="ov-recent"></div>
+        </article>
+
+        <article class="card watch-card">
+          <div class="card-head">
+            <h3>Sessions to watch</h3>
+            <span class="muted" id="ov-watch-count">—</span>
+          </div>
+          <div id="ov-watch"></div>
+          <button type="button" id="ov-watch-all" class="link-btn watch-all">Open all sessions →</button>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         LIVE MONITOR
+         ================================================================== -->
+    <section id="view-live" class="view" role="tabpanel" aria-label="Live monitor" hidden>
+      <div class="view-head">
+        <div>
+          <h2>Live monitor</h2>
+          <p>Sessions, live events and full event inspection in one workspace.</p>
+        </div>
+        <div class="view-head-actions">
+          <button id="btn-export" class="btn dark" title="Export filtered events as CSV">Export CSV</button>
+        </div>
+      </div>
+
+      <section id="filters" aria-label="Event filters">
+        <div class="filter-group" role="group" aria-label="Action filter">
+          <span class="filter-label">Action</span>
+          <button type="button" class="chip" data-filter="actions" data-value="READ" aria-pressed="false">READ</button>
+          <button type="button" class="chip" data-filter="actions" data-value="WRITE" aria-pressed="false">WRITE</button>
+          <button type="button" class="chip" data-filter="actions" data-value="RUN_COMMAND" aria-pressed="false">RUN</button>
+          <button type="button" class="chip" data-filter="actions" data-value="HTTP_REQUEST" aria-pressed="false">HTTP</button>
+        </div>
+
+        <div class="filter-group" role="group" aria-label="Verdict filter">
+          <span class="filter-label">Verdict</span>
+          <button type="button" class="chip" data-filter="verdicts" data-value="ALLOW" aria-pressed="false">ALLOW</button>
+          <button type="button" class="chip" data-filter="verdicts" data-value="BLOCK" aria-pressed="false">BLOCK</button>
+        </div>
+
+        <div class="filter-group" role="group" aria-label="Risk filter">
+          <span class="filter-label">Risk</span>
+          <button type="button" class="chip" data-filter="risks" data-value="LOW" aria-pressed="false">LOW</button>
+          <button type="button" class="chip" data-filter="risks" data-value="MEDIUM" aria-pressed="false">MEDIUM</button>
+          <button type="button" class="chip" data-filter="risks" data-value="HIGH" aria-pressed="false">HIGH</button>
+          <button type="button" class="chip" data-filter="risks" data-value="CRITICAL" aria-pressed="false">CRITICAL</button>
+        </div>
+
+        <div class="filter-group filter-grow">
+          <select id="filter-session" aria-label="Filter by session">
+            <option value="">All sessions</option>
+          </select>
+          <input id="filter-agent" type="text" placeholder="Agent ID" aria-label="Filter by agent">
+          <select id="filter-hours" aria-label="Time range">
+            <option value="0" selected>All time</option>
+            <option value="1">Last 1h</option>
+            <option value="6">Last 6h</option>
+            <option value="24">Last 24h</option>
+          </select>
+          <input id="filter-search" type="search" placeholder="Search target or reason…  ( / )" aria-label="Search events">
+          <button id="btn-reset" class="btn ghost" title="Reset all filters">Reset</button>
+        </div>
+      </section>
+
+      <nav id="mobile-tabs" aria-label="Live monitor sections">
+        <button type="button" data-tab="sessions">Sessions</button>
+        <button type="button" data-tab="stream" class="active">Stream</button>
+        <button type="button" data-tab="inspector">Inspector</button>
+      </nav>
+
+      <main id="layout">
+        <aside id="sessions-panel" class="panel" aria-label="Sessions">
+          <div class="panel-head">
+            <h2>Sessions <span id="session-count" class="panel-count">0</span></h2>
+            <button id="btn-refresh-sessions" class="icon-btn" title="Refresh sessions" aria-label="Refresh sessions">⟳</button>
+          </div>
+          <div id="sessions" role="list"></div>
+        </aside>
+
+        <section id="stream-panel" class="panel" aria-label="Event stream">
+          <div class="panel-head">
+            <h2>Live events <span id="view-count" class="panel-count">0</span></h2>
+            <div class="panel-tools">
+              <span id="paused-badge" class="paused-badge" hidden>Paused · <span id="paused-count">0</span> new</span>
+              <button id="btn-jump" class="icon-btn" title="Jump to latest events" aria-label="Jump to latest events">↓</button>
+              <button id="btn-autoscroll" class="icon-btn active" aria-pressed="true" title="Auto-scroll to newest events" aria-label="Toggle auto-scroll">⇣</button>
+              <button id="btn-pause" class="icon-btn" aria-pressed="false" title="Pause live updates (P)" aria-label="Pause live updates">⏸</button>
+              <button id="btn-clear" class="icon-btn" title="Clear the event view" aria-label="Clear the event view">✕</button>
+            </div>
+          </div>
+
+          <div id="stream-scroll" class="stream-scroll" role="log" aria-live="polite" aria-relevant="additions">
+            <div id="virtual-top" aria-hidden="true"></div>
+            <div id="event-rows" role="list"></div>
+            <div id="virtual-bottom" aria-hidden="true"></div>
+
+            <div id="empty-state" class="empty-state">
+              <div id="empty-default" class="empty-copy">
+                <div class="empty-mark" aria-hidden="true">◎</div>
+                <h3>Waiting for events</h3>
+                <p>Run <code>limitless sandbox demo</code> in another terminal.<br>
+                   Recent events from both logs load automatically.</p>
+              </div>
+              <div id="empty-filtered" class="empty-copy" hidden>
+                <div class="empty-mark" aria-hidden="true">⌕</div>
+                <h3>No events match the current filters</h3>
+                <p>Try a wider time range, or clear the filters to see the full stream.</p>
+                <button type="button" id="btn-empty-reset" class="btn ghost">Reset filters</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="stream-footer">
+            <button id="btn-load-more" class="btn ghost">Load older events</button>
+            <span id="stream-hint" class="stream-hint">Newest at the bottom · click a row to inspect</span>
+          </div>
+        </section>
+
+        <aside id="inspector-panel" class="panel" aria-label="Event inspector">
+          <div class="panel-head">
+            <h2>Inspector</h2>
+            <div class="panel-tools">
+              <button id="btn-copy" class="btn ghost small" title="Copy JSON" aria-label="Copy event JSON" disabled>Copy JSON</button>
+              <button id="btn-close-inspector" class="icon-btn" title="Close inspector" aria-label="Close inspector">✕</button>
+            </div>
+          </div>
+
+          <div id="inspector-empty" class="inspector-empty">
+            <div class="empty-mark" aria-hidden="true">⌖</div>
+            <p>Select an event to inspect its full record.</p>
+          </div>
+
+          <div id="inspector-content" class="inspector-content" hidden>
+            <div id="inspector-fields" class="inspector-fields"></div>
+            <pre id="inspector-json" class="json" tabindex="0"></pre>
+          </div>
+        </aside>
+      </main>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script>
+    window.LIMITLESS_CONFIG = {{ config | tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+</body>
+</html>

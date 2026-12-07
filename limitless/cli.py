@@ -149,6 +149,14 @@ def sandbox_demo():
         ("Safe Read", {"tool": "read_file", "target": "workspace/README.md"}),
         ("Safe Write", {"tool": "write_file", "target": "workspace/demo_test.txt", "content": "Demo test file"}),
         ("Docker Command", {"tool": "run_command", "command": "echo hello from sandbox"}),
+        (
+            "Background Container",
+            {
+                "tool": "run_command",
+                "command": "sleep 300",
+                "background": True,
+            },
+        ),
         ("Allowed Network", {"tool": "http_request", "url": "https://example.com", "method": "GET"}),
         ("Blocked Network", {"tool": "http_request", "url": "https://google.com", "method": "GET"}),
         ("Sensitive Resource", {"tool": "read_file", "target": "secrets/fake.env"}),
@@ -181,6 +189,15 @@ def sandbox_demo():
 
     session.finish()
 
+    # Safety net: if isolation did not fire, never leave a demo container
+    # running. cleanup_agent_containers() is a no-op when nothing is alive.
+    try:
+        from isolation_supervisor import cleanup_agent_containers
+
+        cleanup_agent_containers(session.container_names)
+    except Exception:
+        pass
+
     # New session verification
     console.print("\n" + "=" * 60)
     console.print("[bold]NEW SESSION VERIFICATION[/bold]")
@@ -198,6 +215,10 @@ def sandbox_demo():
 
     new_session.finish()
     console.print("\n[green]Demo completed successfully![/green]")
+    console.print(
+        "[dim]Inspect external containment with: "
+        "limitless supervisor status[/dim]"
+    )
 
 
 @sandbox_app.command("setup")
@@ -206,6 +227,156 @@ def sandbox_setup():
     from sandbox_runtime import setup_sandbox
     setup_sandbox()
     console.print("[green]Sandbox initialized successfully![/green]")
+
+
+# ============================================================
+# SUPERVISOR SUBCOMMANDS
+# ============================================================
+
+supervisor_app = typer.Typer(
+    name="supervisor",
+    help="External isolation supervisor commands",
+    no_args_is_help=True,
+)
+app.add_typer(supervisor_app, name="supervisor")
+
+
+def _status_style(status: str) -> str:
+    status = str(status or "").upper()
+
+    if status in {"KILLED", "REMOVED"}:
+        return "green"
+
+    if status in {
+        "ALREADY_GONE",
+        "NO_CONTAINER",
+        "DUPLICATE",
+        "SESSION_ONLY",
+    }:
+        return "yellow"
+
+    return "red"
+
+
+@supervisor_app.command("status")
+def supervisor_status(
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        "-j",
+        help="Output the raw status snapshot as JSON",
+    ),
+    docker: bool = typer.Option(
+        True,
+        "--docker/--no-docker",
+        help="Query docker ps for live ai-agent-* containers",
+    ),
+):
+    """Show supervised agents, containers, and isolation events."""
+    from isolation_supervisor import load_supervisor_status
+
+    snapshot = load_supervisor_status(include_docker=docker)
+
+    if as_json:
+        console.print_json(json.dumps(snapshot, default=str))
+        return
+
+    console.print("\n[bold]Isolation Supervisor[/bold]\n")
+
+    if snapshot["docker_error"]:
+        console.print(
+            f"[yellow]Docker: unavailable "
+            f"({snapshot['docker_error']})[/yellow]"
+        )
+    else:
+        live = snapshot["live_containers"]
+        console.print(
+            f"Docker ai-agent-* containers running: "
+            f"[bold]{len(live)}[/bold]"
+        )
+
+        for name in live:
+            console.print(f"  [red]{name}[/red]")
+
+    agents = snapshot["agents"]
+
+    if agents:
+        table = Table(title="Supervised Agents", show_header=True)
+        table.add_column("Agent", style="cyan")
+        table.add_column("Container", style="white")
+        table.add_column("Status", style="white")
+        table.add_column("Reason", style="dim")
+        table.add_column("When", style="dim")
+
+        for record in agents:
+            status = str(record.get("status") or "")
+            style = _status_style(status)
+            table.add_row(
+                str(record.get("agent_id") or "-"),
+                str(record.get("container") or "-"),
+                f"[{style}]{status}[/{style}]",
+                str(record.get("reason") or "-"),
+                str(record.get("timestamp") or "-"),
+            )
+
+        console.print(table)
+    else:
+        console.print("[dim]No supervised agents yet.[/dim]")
+
+    events = list(reversed(snapshot["events"][-10:]))
+
+    if events:
+        table = Table(title="Recent Isolation Events", show_header=True)
+        table.add_column("When", style="dim")
+        table.add_column("Agent", style="cyan")
+        table.add_column("Container", style="white")
+        table.add_column("Result", style="white")
+        table.add_column("Source", style="dim")
+
+        for event in events:
+            status = str(event.get("status") or "")
+            style = _status_style(status)
+            table.add_row(
+                str(event.get("timestamp") or "-"),
+                str(event.get("agent_id") or "-"),
+                str(event.get("container") or "-"),
+                f"[{style}]{status}[/{style}]",
+                str(event.get("source") or "-"),
+            )
+
+        console.print(table)
+    else:
+        console.print(
+            "[dim]No supervisor events recorded yet. "
+            "Run `limitless sandbox demo`.[/dim]"
+        )
+
+    isolated = list(reversed(snapshot["isolated_sessions"][-10:]))
+
+    if isolated:
+        table = Table(title="Isolated Sessions", show_header=True)
+        table.add_column("When", style="dim")
+        table.add_column("Session", style="dim")
+        table.add_column("Agent", style="cyan")
+        table.add_column("Reason", style="dim")
+
+        for session in isolated:
+            table.add_row(
+                str(
+                    session.get("isolated_at")
+                    or session.get("finished_at")
+                    or "-"
+                ),
+                str(session.get("session_id") or "-"),
+                str(session.get("agent_id") or "-"),
+                str(session.get("isolation_reason") or "-"),
+            )
+
+        console.print(table)
+
+    console.print(
+        f"\n[dim]Log: {snapshot['supervisor_log']}[/dim]"
+    )
 
 
 # ============================================================
@@ -256,7 +427,18 @@ def server_start(
     """Start the FastAPI security policy server."""
     import uvicorn
 
+    display_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+
     console.print(f"[bold]Starting security server on {host}:{port}[/bold]")
+    console.print(f"  HTTP:      http://{display_host}:{port}/check")
+    console.print(f"  WebSocket: ws://{display_host}:{port}/ws/events")
+    console.print(f"  Health:    http://{display_host}:{port}/health")
+
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        console.print(
+            "  [dim]Loopback only. Use --host 0.0.0.0 for remote clients.[/dim]"
+        )
+
     console.print("Press Ctrl+C to stop\n")
 
     uvicorn.run(
@@ -264,8 +446,84 @@ def server_start(
         host=host,
         port=port,
         reload=reload,
+        app_dir=str(PROJECT_ROOT),
         log_level="info",
     )
+
+
+# ============================================================
+# DASHBOARD SUBCOMMANDS
+# ============================================================
+
+dashboard_app = typer.Typer(
+    name="dashboard",
+    help="Live monitoring dashboard commands",
+    no_args_is_help=True,
+)
+app.add_typer(dashboard_app, name="dashboard")
+
+
+@dashboard_app.command("start")
+def dashboard_start(
+    host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host to bind"),
+    port: int = typer.Option(9876, "--port", "-p", help="Port to bind"),
+    ws_url: str = typer.Option(
+        "ws://127.0.0.1:8000/ws/events",
+        "--ws-url",
+        help="FastAPI WebSocket URL for the server-side bridge",
+    ),
+    no_ws: bool = typer.Option(
+        False,
+        "--no-ws",
+        help="Disable the WebSocket bridge and tail the JSONL logs only",
+    ),
+    open_browser: bool = typer.Option(
+        False,
+        "--open",
+        help="Open the dashboard in the default browser",
+    ),
+):
+    """Start the unified live dashboard on a single port."""
+    from dashboard_server import main as run_dashboard
+
+    console.print("[bold]Starting LIMITLESS live dashboard[/bold]")
+    console.print(
+        f"  Open: [cyan]http://{host}:{port}/[/cyan]\n"
+    )
+
+    run_dashboard(
+        host=host,
+        port=port,
+        ws_url=ws_url,
+        ws_enabled=not no_ws,
+        open_browser=open_browser,
+    )
+
+
+# ============================================================
+# DEMO COMMAND
+# ============================================================
+
+@app.command("demo")
+def demo(
+    keep: bool = typer.Option(
+        False,
+        "--keep",
+        help="Keep the temporary audit log instead of deleting it",
+    ),
+):
+    """Run the offline LIMITLESS demo: decide, block, allow, audit.
+
+    Nothing is executed and no network call is made. Six fixed cases show
+    what an AI agent is allowed to do.
+    """
+    from demo import render_demo, run_demo
+
+    result = run_demo(keep=keep)
+    console.print(render_demo(result))
+
+    if not result.ok:
+        raise typer.Exit(code=1)
 
 
 # ============================================================

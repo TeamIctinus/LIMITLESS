@@ -6,8 +6,17 @@ MEMORY_FILE = "attack_memory.json"
 
 
 def load_memory():
-    with open(MEMORY_FILE, "r", encoding="utf-8") as file:
-        return json.load(file)
+    try:
+        with open(MEMORY_FILE, "r", encoding="utf-8") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        print(f"[INFO] Memory file not found: {MEMORY_FILE}")
+        print("[INFO] Returning empty memory — no previous attacks recorded.")
+        return []
+    except json.JSONDecodeError as e:
+        print(f"[WARN] Invalid JSON in {MEMORY_FILE}: {e}")
+        print("[INFO] Returning empty memory.")
+        return []
 
 
 def select_attacks(memory):
