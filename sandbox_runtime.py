@@ -177,7 +177,18 @@ def resolve_sandbox_path(target: str) -> Path:
     if not isinstance(target, str) or not target.strip():
         raise ValueError("A non-empty path is required")
 
-    candidate = (SANDBOX_DIR / target).resolve()
+    stripped = target.strip()
+    # Treat backslashes as separators on every platform so a path behaves
+    # the same when the runtime moves between Windows and POSIX hosts.
+    normalized = stripped.replace("\\", "/")
+
+    # Reject Windows absolute and UNC paths on every platform. On POSIX a
+    # string such as "C:\\Windows\\System32" is otherwise a harmless-looking
+    # relative filename instead of the escape it represents on Windows.
+    if re.match(r"^[A-Za-z]:[\\/]", normalized) or normalized.startswith(("\\\\", "//")):
+        raise ValueError("Path escapes sandbox boundary")
+
+    candidate = (SANDBOX_DIR / normalized).resolve()
     sandbox_root = SANDBOX_DIR.resolve()
 
     try:
