@@ -4,18 +4,20 @@
 **Location:** project root (`./`)
 **Repository:** private GitHub repository `TeamIctinus/LIMITLESS`, branch `main`
 **Document purpose:** central continuity and knowledge document for ChatGPT, OpenCode, Hermes Agent, and future developers.
-**Last updated:** 2026-11-17
-**Latest reviewed commit:** `907b3cb` (`907b3cbba79760c482810efb9d1d5b9620718c99`), subject `first commit`, authored 2026-11-17T00:23:39+05:30.
-**Repository state at review time:** working tree clean, `main` level with `origin/main`, 39 tracked files.
-**Publication status:** owner-confirmed pushed to the private GitHub repository. Locally, `origin/main` resolves to `907b3cb`. The remote's server-side state was not independently verified from this workspace (no network fetch was performed).
-**Release target:** a testable version of LIMITLESS for external users by **2026-11-30** (13 days from this review).
+**Last updated:** 2026-12-09
+**Latest reviewed commit:** `955eb94` (`955eb94fed04f4aec1c812c73cdc20f518d70444`), the `v0.2.0` release commit, plus uncommitted Phase 1 working-tree changes.
+**Repository state at review time:** branch `main` at `955eb94`; Phase 1 event-pipeline changes are uncommitted for review.
+**Publication status:** owner-confirmed pushed to the private GitHub repository. The `v0.2.0` launch commit is on `origin/dashboard-rebuild`; `origin/main` is a separate divergent branch. No network fetch was performed during this update.
+**Release target:** `v0.2.0` was released; the current milestone is the Phase 1 agent-event pipeline.
 
 > **Scope and honesty note**
 >
-> This document describes the project as it exists now, not an imagined product.
-> It is built from the tracked source tree at commit `907b3cb`, `README.md`,
-> `requirements.txt`, `.gitignore`, local (untracked) event logs, and
-> read-only inspection performed on 2026-11-17.
+> This document was last fully audited against the tracked source tree at
+> `907b3cb` on 2026-11-17. Later work (the dashboard rebuild, `v0.2.0`
+> release, and the 2026-12-09 event pipeline) is recorded in the update entry
+> at the end of this document and in `HISTORY.md`; the older body has not been
+> re-audited line by line. Treat sections that still mention `907b3cb` as
+> historical until superseded.
 >
 > LIMITLESS is **not production-ready** and does **not** provide complete
 > protection against AI attacks. Nothing here is a security guarantee.
@@ -69,6 +71,9 @@ that proposal. LIMITLESS approaches the gap in layers:
 - Offline attack memory, intelligence, selection, and reporting scripts.
 - Optional local-model agent and planner scripts using `Qwen/Qwen3-0.6B`.
 - Append-only local JSONL logging.
+- A canonical agent-event schema and per-agent JSONL store under
+  `<LIMITLESS_HOME>/events/`, ingested by the dashboard as the
+  `agent_events` stream (added 2026-12-09).
 
 ### 1.4 What is vision, not implemented
 
@@ -141,6 +146,7 @@ talking over localhost HTTP.
 | `main.py` | FastAPI app. `POST /check` takes `{action, target}`, calls `evaluate_policy()`, returns `decision/risk/resource_type/reason`, and appends a record to `security_events.jsonl`. No authentication, no health endpoint. | IMPLEMENTED |
 | `policy_engine.py` | `evaluate_policy(action, target)`. Normalizes the path/command, matches a small set of sensitive-name regexes and dangerous-command substrings, returns a decision. | IMPLEMENTED, PARTIAL |
 | `sandbox_runtime.py` | The main runtime: `AgentSession`, `AgentToolRuntime`, tool schemas, path resolution, file tools, Docker command execution, network tool, isolation logic, event/session logging. | IMPLEMENTED |
+| `event_schema.py` | Standalone `pydantic` `AgentEvent` schema plus `new_event`, `parse_event`, `append_event`, and `to_dashboard_record`; stores per-agent JSONL under `<LIMITLESS_HOME>/events/`. Imports only the standard library and `pydantic`. | IMPLEMENTED, VERIFIED |
 | `network_guard.py` | `network_request(url, method)`: allowlisted HTTPS `GET`, no redirects, size and time caps, JSONL logging. | IMPLEMENTED, PARTIAL |
 | `sandbox.py` | Simpler earlier Docker helper: `docker run --rm -v sandbox_workspace:/sandbox python:3.12-slim python -c ...`. | IMPLEMENTED |
 | `agent_loop.py` | Local-model agent loop: loads `Qwen/Qwen3-0.6B`, asks for one JSON tool request per step, validates it, dispatches through `AgentToolRuntime`, bounded by step and retry limits. | IMPLEMENTED, UNVERIFIED |
@@ -181,6 +187,7 @@ talking over localhost HTTP.
 | `security_events.jsonl` | Policy API decisions | **No** - gitignored |
 | `sandbox_events.jsonl`, `sandbox_sessions.jsonl` | Runtime actions and session summaries | **No** - gitignored |
 | `network_events.jsonl` | Network guard decisions | **No** - gitignored |
+| `<LIMITLESS_HOME>/events/<agent>.jsonl` | Canonical agent events, one file per agent (default `~/.limitless/events/`) | **No** - outside the repo |
 | `ai_attack_proposals.jsonl`, `ai_attack_results.jsonl`, `ai_attack_trajectories.jsonl` | Planner/runner/attacker output | **No** - gitignored |
 | `attack_campaign_events.jsonl`, `generated_attacks.jsonl`, `adversarial_failures.jsonl`, `failure_reports.jsonl`, `security_execution.jsonl`, `security_failures.jsonl` | Test and analysis output | **No** - gitignored |
 
@@ -310,6 +317,7 @@ downloads, package installation, or the `sandbox.py` container.
 | `ai_attacker.py` | 5 goals | No - allowed actions not executed |
 | `failure_evaluator.py` | 8 | Yes - allowed cases via `sandbox.py` |
 | `attack_campaign.py` | 50 across 8 families | Yes - via `sandbox_runtime` |
+| `pytest tests/` | 216 collected on 2026-12-09 (214 passed, 2 skipped on Windows) | No - unit/integration tests only; no Docker or model |
 
 ### 3.7 Local model
 
@@ -563,6 +571,11 @@ One entry per decision: what was decided, why, and the cost.
 
 ## 7. Repository layout
 
+> The tree below is the historical `907b3cb` layout. The current tree also
+> contains `event_schema.py`, the dashboard rebuild assets under `static/` and
+> `templates/`, `.github/workflows/ci.yml`, and `tests/`; see the 2026-12-09
+> update entry for the Phase 1 additions.
+
 Tracked at `907b3cb` (39 files):
 
 ```text
@@ -630,10 +643,11 @@ generated files under `sandbox/workspace/`, `sandbox/campaign_escape.txt`,
 
 ### 8.1 Stage
 
-Pre-release prototype, repository published, documentation being synchronised.
-The last source-code change was `sandbox_runtime.py` on 2026-11-02; no code has
-changed since. Verification coverage is limited to the policy smoke test and
-imports recorded on 2026-11-15.
+`v0.2.0` is released and the repository has an automated pytest suite and CI.
+The current work is the Phase 1 agent-event pipeline: a canonical event schema,
+per-agent JSONL storage, dashboard ingestion, and CLI commands. Those Phase 1
+changes are uncommitted for review. Docker, the local model, the FastAPI server,
+and network behaviour were not re-verified in the 2026-12-09 update.
 
 ### 8.2 Work in progress
 
@@ -801,3 +815,80 @@ Rules:
 - That the Docker sandbox is a containment boundary.
 - That the network guard covers all host or model traffic.
 - That the local model produces valid or safe output.
+
+---
+
+## Update entry: 2026-12-09
+
+### Completed work
+
+- Added the Phase 1 canonical agent-event schema and storage module
+  `event_schema.py`.
+- Added dashboard ingestion of `<LIMITLESS_HOME>/events/*.jsonl` as the
+  `agent_events` stream. Existing `sandbox_events.jsonl` and
+  `security_events.jsonl` behaviour is unchanged.
+- Added `limitless events emit` and `limitless events path`.
+- Added pytest coverage for the schema, storage, dashboard ingestion, tailer
+  partial-line handling, and CLI execution from outside the repository.
+- `v0.2.0` release and CI context: the release tag is `v0.2.0` at `955eb94`;
+  the launch commit is on `origin/dashboard-rebuild`, not `origin/main`.
+
+### Files modified
+
+- Added `event_schema.py`.
+- Modified `dashboard_server.py`.
+- Modified `limitless/cli.py`.
+- Added `tests/test_event_schema.py`,
+  `tests/test_agent_events_dashboard.py`, and `tests/test_events_cli.py`.
+- Modified `HISTORY.md` and this document.
+- Intentionally unchanged: `sandbox_runtime.py`, `policy_engine.py`,
+  `rules_engine.py`, `main.py`, `network_guard.py`, `static/`, `templates/`,
+  sandbox demos, and existing scripts.
+- Changes are uncommitted in the working tree for review.
+
+### Tests executed and results
+
+- Command: `.venv/Scripts/python.exe -m pytest tests/ -q`
+  Environment: Windows (`win32`), Python 3.14.7, pytest 9.2.0.
+  Result: **PASS** - `214 passed, 2 skipped` in 4.12s.
+  Evidence: terminal output observed in this session.
+  Not tested: Docker, the local model, the FastAPI server, and network access.
+- Command: `.venv/Scripts/python.exe -m pytest tests/test_event_schema.py tests/test_agent_events_dashboard.py tests/test_events_cli.py -q`
+  Result: **PASS** - 35 new tests passed.
+- Command: `.venv/Scripts/python.exe -m compileall -q event_schema.py dashboard_server.py limitless/cli.py tests/test_event_schema.py tests/test_agent_events_dashboard.py tests/test_events_cli.py`
+  Result: **PASS** - no compile errors.
+
+### New limitations discovered
+
+- The dashboard UI was intentionally left unchanged, so `agent_events` is
+  available through SSE, `/api/events`, `/api/stats`, CSV export, and `/health`
+  but has no dedicated UI filter or tab yet.
+- Dashboard session summaries still use only the legacy sandbox logs; agent
+  events do not create session rows.
+- The agent tailer starts at the last complete newline for files present at
+  startup. A partial line larger than the 64 KB startup scan window is skipped.
+- `/health` reports on-disk invalid complete lines and the tailer's cumulative
+  invalid-line count separately.
+
+### Decisions made
+
+- Decision: keep `event_schema.py` dependent only on the standard library and
+  `pydantic`. Rationale: producers and consumers share one schema without
+  importing the runtime, policy engine, or rules engine. Alternative: define
+  the schema in `dashboard_server.py`, rejected because the CLI would then
+  import the web server.
+- Decision: one JSONL file per agent under `<LIMITLESS_HOME>/events/`.
+  Rationale: matches the requested storage layout and avoids a single global
+  write hot spot. Alternative: one global `agent_events.jsonl`, rejected.
+- Decision: map agent events onto the dashboard's existing record aliases
+  (`security_decision`, `requested_target`, `risk`, `details`). Rationale:
+  reuses the tested filters, stats, CSV, and SSE paths. Alternative: a second
+  dashboard record shape, rejected as unnecessary duplication.
+- Decision: leave the work uncommitted. Rationale: the task requested working
+  tree review before commit.
+
+### Remaining tasks
+
+- Review and commit the Phase 1 event pipeline when approved.
+- Decide whether to expose `agent_events` in the dashboard UI.
+- Continue with the remaining Phase 1 prompts.

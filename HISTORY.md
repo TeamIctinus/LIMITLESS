@@ -105,3 +105,92 @@ Repository-level and read-only only:
 - Make analysis scripts degrade cleanly when generated data is absent.
 - Commit the documentation synchronisation after owner review.
 - Ship a testable version for external users by 2026-11-30.
+
+---
+
+## Update entry: 2026-12-09
+
+### Completed work
+
+- Added `event_schema.py`, a standalone module (standard library plus
+  `pydantic` only) defining the canonical `AgentEvent` model, `new_event()`,
+  `parse_event()`, `append_event()`, and `to_dashboard_record()`.
+- Events are stored per agent at `<LIMITLESS_HOME>/events/<agent>.jsonl`.
+  `LIMITLESS_HOME` defaults to `~/.limitless`; agent ids containing path
+  separators are rejected, and other unsafe filename characters are replaced.
+- Added an `agent_events` dashboard stream. The dashboard re-scans the events
+  directory, ingests new and existing per-agent files, skips and counts invalid
+  complete lines, buffers partial trailing lines, and reuses the existing
+  `EventHub`, SSE, REST, stats, and CSV paths.
+- Added `limitless events emit` and `limitless events path` to the CLI.
+- Preserved the existing `sandbox_events.jsonl` and `security_events.jsonl`
+  readers and writers. No existing log was rewritten, moved, or deleted.
+
+### Files modified
+
+- Added `event_schema.py`.
+- Modified `dashboard_server.py`.
+- Modified `limitless/cli.py`.
+- Added `tests/test_event_schema.py`.
+- Added `tests/test_agent_events_dashboard.py`.
+- Added `tests/test_events_cli.py`.
+- Modified `HISTORY.md` and `PROJECT_CONTEXT.md` (this entry and protocol
+  update only).
+- No changes to `sandbox_runtime.py`, `policy_engine.py`, `rules_engine.py`,
+  `main.py`, `network_guard.py`, `static/`, `templates/`, sandbox demos, or
+  existing scripts.
+
+### Tests executed and results
+
+- Command: `.venv/Scripts/python.exe -m pytest tests/ -q`
+  Environment: Windows (`win32`), Python 3.14.7, pytest 9.2.0.
+  Result: **PASS** - `214 passed, 2 skipped` in 4.12s. The two skips are the
+  pre-existing platform-gated path tests.
+  Evidence: terminal output observed in this session.
+  Not tested: Docker, the local model, the FastAPI server, and network access.
+- Command: `.venv/Scripts/python.exe -m pytest tests/test_event_schema.py tests/test_agent_events_dashboard.py tests/test_events_cli.py -q`
+  Result: **PASS** - 35 new tests passed.
+- Command: `.venv/Scripts/python.exe -m compileall -q event_schema.py dashboard_server.py limitless/cli.py tests/test_event_schema.py tests/test_agent_events_dashboard.py tests/test_events_cli.py`
+  Result: **PASS** - compile check completed without errors.
+
+### New limitations discovered
+
+- The dashboard UI templates and static assets were intentionally not changed,
+  so the new `agent_events` stream is available through the API, SSE, stats,
+  CSV, and health endpoints but is not surfaced as a dedicated UI filter or tab.
+- Agent events do not feed the dashboard's session summaries; those still read
+  `sandbox_sessions.jsonl` and `sandbox_events.jsonl` exactly as before.
+- The tailer reads files present at startup from the last complete newline. A
+  partial line larger than the 64 KB startup scan window is skipped rather than
+  replayed.
+- Invalid-line counts in `/health` cover complete lines currently on disk;
+  the tailer also reports its own cumulative invalid-line count separately.
+
+### Decisions made
+
+- Decision: keep `event_schema.py` dependency-free apart from `pydantic`.
+  Rationale: producers and consumers can share one schema without importing the
+  runtime, policy engine, or rules engine. Alternative considered: place the
+  schema in `dashboard_server.py`, rejected because the CLI and future producers
+  would then import the web server.
+- Decision: use one JSONL file per agent rather than one global event log.
+  Rationale: avoids contention and makes per-agent retention or inspection
+  straightforward. Alternative considered: a single `agent_events.jsonl`,
+  rejected because the requested storage layout is per agent.
+- Decision: map agent events onto the dashboard's legacy record aliases
+  (`security_decision`, `requested_target`, `risk`, `details`) instead of
+  teaching every filter about a second shape. Rationale: preserves existing
+  behaviour and reuses tested code paths. Alternative considered: a parallel
+  dashboard record type, rejected as unnecessary duplication.
+- Decision: the tailer skips files present at startup but preserves their
+  partial trailing bytes. Rationale: the SSE snapshot already serves history,
+  while a line completed after startup must still flow live.
+- Decision: leave all changes uncommitted. Rationale: the task requested review
+  in the working tree before commit.
+
+### Remaining tasks
+
+- Review and commit the Phase 1 event-schema work when approved.
+- Decide whether the dashboard UI should expose an `agent_events` filter or tab
+  in a later phase.
+- Continue with the remaining Phase 1 prompts.

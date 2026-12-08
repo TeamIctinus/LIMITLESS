@@ -32,6 +32,7 @@ from typing import Any, Iterable, Optional
 
 from flask import Flask, Response, jsonify, render_template, request
 
+import event_schema
 import rules_engine
 
 # ---------------------------------------------------------------------------
@@ -44,6 +45,7 @@ SECURITY_LOG = BASE_DIR / "security_events.jsonl"
 SESSION_LOG = BASE_DIR / "sandbox_sessions.jsonl"
 SUPERVISOR_LOG = BASE_DIR / "supervisor_events.jsonl"
 RULES_FILE = BASE_DIR / "project_rules.json"
+AGENT_EVENTS_DIR = event_schema.events_dir()
 
 DEFAULT_WS_URL = os.environ.get(
     "LIMITLESS_WS_URL", "ws://127.0.0.1:8000/ws/events"
@@ -140,6 +142,121 @@ def _read_jsonl_cached(path: Path) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Agent event ingestion (<LIMITLESS_HOME>/events/*.jsonl)
+# ---------------------------------------------------------------------------
+
+_agent_cache_lock = threading.Lock()
+_agent_jsonl_cache: dict[
+    str, tuple[tuple[int, int], list[dict[str, Any]], int]
+] = {}
+
+
+def _agent_event_files() -> list[Path]:
+    """Return the current agent JSONL files, sorted for stable output."""
+
+    return _agent_event_files_in(AGENT_EVENTS_DIR)
+
+
+def _read_agent_event_file(
+    path: Path,
+) -> tuple[list[dict[str, Any]], int]:
+    """Parse one agent log into dashboard records.
+
+    Malformed, complete lines are skipped and counted.  A final line without a
+    newline is treated as a partial write: valid JSON is accepted, incomplete
+    JSON is ignored until the producer finishes the line.
+    """
+
+    records: list[dict[str, Any]] = []
+    invalid = 0
+
+    try:
+        with path.open(
+            "r",
+            encoding="utf-8",
+            errors="replace",
+            newline="",
+        ) as handle:
+            for line in handle:
+                terminated = line.endswith("\n")
+                text = line.strip()
+
+                if not text:
+                    continue
+
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    if terminated:
+                        invalid += 1
+
+                    continue
+
+                try:
+                    event = event_schema.parse_event(payload)
+                except (TypeError, ValueError):
+                    invalid += 1
+                    continue
+
+                records.append(event_schema.to_dashboard_record(event))
+    except OSError:
+        return [], 0
+
+    return records, invalid
+
+
+def _read_agent_events_cached(path: Path) -> list[dict[str, Any]]:
+    signature = _signature(path)
+    key = str(path)
+
+    with _agent_cache_lock:
+        cached = _agent_jsonl_cache.get(key)
+
+        if cached is not None and cached[0] == signature:
+            return [dict(record) for record in cached[1]]
+
+    records, invalid = _read_agent_event_file(path)
+
+    with _agent_cache_lock:
+        _agent_jsonl_cache[key] = (signature, records, invalid)
+
+    return [dict(record) for record in records]
+
+
+def _load_agent_events() -> list[dict[str, Any]]:
+    """Return all agent events as dashboard records, oldest first."""
+
+    records: list[dict[str, Any]] = []
+
+    for path in _agent_event_files():
+        for record in _read_agent_events_cached(path):
+            record["_stream"] = "agent_events"
+            records.append(record)
+
+    records.sort(key=lambda item: str(item.get("timestamp") or ""))
+    return records
+
+
+def _agent_ingest_stats() -> dict[str, Any]:
+    """Count agent files and malformed lines currently on disk."""
+
+    files = _agent_event_files()
+    invalid = 0
+
+    for path in files:
+        _read_agent_events_cached(path)
+
+    with _agent_cache_lock:
+        for path in files:
+            cached = _agent_jsonl_cache.get(str(path))
+
+            if cached is not None:
+                invalid += cached[2]
+
+    return {"files": len(files), "invalid_lines": invalid}
+
+
+# ---------------------------------------------------------------------------
 # Event normalization / filtering
 # ---------------------------------------------------------------------------
 
@@ -219,7 +336,7 @@ def _max_risk(current: str, candidate: str) -> str:
 
 
 def _load_all_events() -> list[dict[str, Any]]:
-    """Return both logs merged, tagged with ``_stream``, newest first."""
+    """Return every stream merged, tagged with ``_stream``, newest first."""
     records: list[dict[str, Any]] = []
 
     for stream, path in (
@@ -229,6 +346,8 @@ def _load_all_events() -> list[dict[str, Any]]:
         for record in _read_jsonl_cached(path):
             record["_stream"] = stream
             records.append(record)
+
+    records.extend(_load_agent_events())
 
     records.sort(
         key=lambda item: str(item.get("timestamp") or ""),
@@ -734,6 +853,209 @@ class LogTailer:
                     self._hub.publish_event(stream, record)
 
 
+class AgentEventTailer:
+    """Re-scan the agent events directory and publish complete lines.
+
+    Unlike :class:`LogTailer`, the set of files is discovered on every poll.
+    New files are read from the beginning; files present at startup are
+    skipped because the SSE snapshot already serves their history.  Partial
+    trailing lines are buffered until the producer writes a newline, and
+    malformed complete lines are skipped and counted.
+    """
+
+    def __init__(
+        self,
+        hub: EventHub,
+        directory: Path = AGENT_EVENTS_DIR,
+        interval: float = TAIL_INTERVAL,
+    ) -> None:
+        self._hub = hub
+        self._directory = directory
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._offsets: dict[str, int] = {}
+        self._buffers: dict[str, bytes] = {}
+        self._invalid_lines = 0
+        self._lock = threading.Lock()
+
+    @property
+    def running(self) -> bool:
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
+    @property
+    def invalid_lines(self) -> int:
+        with self._lock:
+            return self._invalid_lines
+
+    @property
+    def files(self) -> int:
+        return len(_agent_event_files_in(self._directory))
+
+    def start(self) -> None:
+        with self._lock:
+            if self.running:
+                return
+
+            self._offsets.clear()
+            self._buffers.clear()
+
+            # History is served by the snapshot; only new bytes are streamed.
+            for path in _agent_event_files_in(self._directory):
+                key = str(path)
+                offset, remainder = _tail_position(path)
+                self._offsets[key] = offset
+                self._buffers[key] = remainder
+
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._run,
+                name="dashboard-agent-tailer",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+
+        if thread is not None:
+            thread.join(2.0)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                self.poll()
+            except Exception as exc:  # noqa: BLE001 - never kill the thread
+                print(f"[DASHBOARD] agent tailer error: {exc}")
+
+    def poll(self) -> None:
+        files = _agent_event_files_in(self._directory)
+        current = {str(path) for path in files}
+
+        for path in files:
+            key = str(path)
+
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+
+            if key not in self._offsets:
+                # A file created after startup: read it from the beginning.
+                self._offsets[key] = 0
+                self._buffers[key] = b""
+
+            offset = self._offsets.get(key, 0)
+
+            if size < offset:
+                # Truncated or replaced; restart at the beginning.
+                offset = 0
+                self._offsets[key] = 0
+                self._buffers[key] = b""
+
+            if size == offset:
+                continue
+
+            try:
+                with path.open("rb") as handle:
+                    handle.seek(offset)
+                    chunk = handle.read(size - offset)
+            except OSError:
+                continue
+
+            if not chunk:
+                continue
+
+            self._offsets[key] = offset + len(chunk)
+            data = self._buffers.get(key, b"") + chunk
+            lines = data.split(b"\n")
+            self._buffers[key] = lines.pop()
+
+            for raw_line in lines:
+                raw_line = raw_line.strip()
+
+                if not raw_line:
+                    continue
+
+                try:
+                    payload = json.loads(raw_line.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    with self._lock:
+                        self._invalid_lines += 1
+
+                    continue
+
+                try:
+                    event = event_schema.parse_event(payload)
+                except (TypeError, ValueError):
+                    with self._lock:
+                        self._invalid_lines += 1
+
+                    continue
+
+                self._hub.publish_event(
+                    "agent_events",
+                    event_schema.to_dashboard_record(event),
+                )
+
+        # Drop bookkeeping for files that disappeared.
+        for key in list(self._offsets):
+            if key not in current:
+                self._offsets.pop(key, None)
+                self._buffers.pop(key, None)
+
+
+def _tail_position(path: Path) -> tuple[int, bytes]:
+    """Return an offset just after the last complete line and its remainder.
+
+    A dashboard that starts while a producer is mid-line must not lose the
+    completion of that line.  Reading the tail of the file and backing up to
+    the last newline lets the tailer pick up the remainder on the next poll.
+    """
+
+    size = _file_size(path)
+
+    if size <= 0:
+        return 0, b""
+
+    window = 64 * 1024
+    start = max(0, size - window)
+
+    try:
+        with path.open("rb") as handle:
+            handle.seek(start)
+            tail = handle.read()
+    except OSError:
+        return size, b""
+
+    newline = tail.rfind(b"\n")
+
+    if newline < 0:
+        # A single line larger than the window (or the whole file): fall back
+        # to the current size rather than replaying an unbounded record.
+        return (0, b"") if start == 0 else (size, b"")
+
+    return start + newline + 1, tail[newline + 1 :]
+
+
+def _agent_event_files_in(directory: Path) -> list[Path]:
+    """Directory-scoped helper shared by the tailer and health endpoint."""
+
+    try:
+        if not directory.is_dir():
+            return []
+
+        return sorted(
+            path
+            for path in directory.glob("*.jsonl")
+            if path.is_file()
+        )
+    except OSError:
+        return []
+
+
 # ---------------------------------------------------------------------------
 # FastAPI WebSocket bridge (Option C)
 # ---------------------------------------------------------------------------
@@ -892,6 +1214,7 @@ def _snapshot(limit: int = REPLAY_LIMIT) -> dict[str, list[dict[str, Any]]]:
     return {
         "sandbox_events": _read_jsonl_cached(EVENT_LOG)[-limit:],
         "security_events": _read_jsonl_cached(SECURITY_LOG)[-limit:],
+        "agent_events": _load_agent_events()[-limit:],
     }
 
 
@@ -904,7 +1227,11 @@ def _sse_generator(args: Any) -> Iterable[str]:
             {
                 "type": "connected",
                 "transport": "sse",
-                "streams": ["sandbox_events", "security_events"],
+                "streams": [
+                    "sandbox_events",
+                    "security_events",
+                    "agent_events",
+                ],
                 "replay_limit": REPLAY_LIMIT,
                 "ws": _ws_bridge.status(),
                 "timestamp": utc_now(),
@@ -949,6 +1276,7 @@ _tailer = LogTailer(
     _hub,
     (("sandbox_events", EVENT_LOG), ("security_events", SECURITY_LOG)),
 )
+_agent_tailer = AgentEventTailer(_hub, AGENT_EVENTS_DIR)
 _ws_bridge = WebSocketBridge(_hub, DEFAULT_WS_URL, WS_ENABLED)
 _start_lock = threading.Lock()
 _started = False
@@ -965,6 +1293,7 @@ def _ensure_started() -> None:
             return
 
         _tailer.start()
+        _agent_tailer.start()
         _ws_bridge.start()
         _started = True
 
@@ -1267,9 +1596,15 @@ def health() -> Response:
                 "status": "ok",
                 "dashboard": "running",
                 "tailer": _tailer.running,
+                "agent_tailer": _agent_tailer.running,
                 "events_ingested": _hub.event_count,
                 "last_event_at": _hub.last_event_at,
                 "ws_bridge": _ws_bridge.status(),
+                "agent_events": {
+                    "directory": str(AGENT_EVENTS_DIR),
+                    **_agent_ingest_stats(),
+                    "tailer_invalid_lines": _agent_tailer.invalid_lines,
+                },
                 "logs": {
                     "sandbox_events": str(EVENT_LOG),
                     "security_events": str(SECURITY_LOG),

@@ -502,6 +502,166 @@ def dashboard_start(
 
 
 # ============================================================
+# EVENT SUBCOMMANDS
+# ============================================================
+
+events_app = typer.Typer(
+    name="events",
+    help="Canonical agent event commands",
+    no_args_is_help=True,
+)
+app.add_typer(events_app, name="events")
+
+
+@events_app.command("emit")
+def events_emit(
+    agent: str = typer.Option(
+        ...,
+        "--agent",
+        "-a",
+        "--agent-id",
+        help="Agent id; events are stored per agent",
+    ),
+    event_type: str = typer.Option(
+        "event",
+        "--type",
+        "-t",
+        "--event-type",
+        help="Event type, e.g. tool_call, decision, session_start",
+    ),
+    action: Optional[str] = typer.Option(
+        None,
+        "--action",
+        help="Action type: READ, WRITE, RUN_COMMAND, HTTP_REQUEST",
+    ),
+    target: Optional[str] = typer.Option(
+        None,
+        "--target",
+        help="Target path, command, or URL",
+    ),
+    decision: Optional[str] = typer.Option(
+        None,
+        "--decision",
+        help="Decision: ALLOW or BLOCK",
+    ),
+    risk: Optional[str] = typer.Option(
+        None,
+        "--risk",
+        help="Risk: LOW, MEDIUM, HIGH, CRITICAL",
+    ),
+    reason: Optional[str] = typer.Option(
+        None,
+        "--reason",
+        help="Human-readable reason",
+    ),
+    session: Optional[str] = typer.Option(
+        None,
+        "--session",
+        "--session-id",
+        help="Session id to correlate events",
+    ),
+    details: Optional[str] = typer.Option(
+        None,
+        "--details",
+        help="Additional fields as a JSON object",
+    ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        "-j",
+        help="Output the written event as JSON",
+    ),
+):
+    """Append one event to the per-agent JSONL store."""
+
+    import event_schema
+
+    parsed_details = None
+
+    if details:
+        try:
+            parsed_details = json.loads(details)
+        except json.JSONDecodeError as exc:
+            console.print(f"[red]Invalid --details JSON: {exc}[/red]")
+            raise typer.Exit(code=1) from exc
+
+        if not isinstance(parsed_details, dict):
+            console.print("[red]--details must be a JSON object[/red]")
+            raise typer.Exit(code=1)
+
+    try:
+        event = event_schema.new_event(
+            agent,
+            event_type,
+            session_id=session,
+            action=action,
+            target=target,
+            decision=decision,
+            risk=risk,
+            reason=reason,
+            details=parsed_details,
+        )
+        path = event_schema.append_event(event)
+    except (OSError, TypeError, ValueError) as exc:
+        console.print(f"[red]Could not write event: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "event": event.model_dump(),
+                    "path": str(path),
+                },
+                default=str,
+            )
+        )
+        return
+
+    console.print(f"[green]Event recorded[/green] {event.event_id}")
+    console.print(f"  Agent: [cyan]{event.agent_id}[/cyan]")
+    console.print(f"  Type:  {event.event_type}")
+    console.print(f"  File:  {path}")
+
+
+@events_app.command("path")
+def events_path(
+    agent: Optional[str] = typer.Option(
+        None,
+        "--agent",
+        "-a",
+        "--agent-id",
+        help="Show the file for one agent instead of the events directory",
+    ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        "-j",
+        help="Output the path as JSON",
+    ),
+):
+    """Print the agent event store location."""
+
+    import event_schema
+
+    try:
+        path = (
+            event_schema.agent_log_path(agent)
+            if agent
+            else event_schema.events_dir()
+        )
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if as_json:
+        typer.echo(json.dumps({"path": str(path)}))
+        return
+
+    console.print(str(path))
+
+
+# ============================================================
 # DEMO COMMAND
 # ============================================================
 
