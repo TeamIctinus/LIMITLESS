@@ -1,21 +1,20 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "limitless"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI runtime security sandbox with pre-execution blocking and audit trail"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "MIT"
 authors = [
     {name = "LIMITLESS Team", email = "team@limitless.ai"}
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -30,14 +29,16 @@ dependencies = [
     "requests==2.34.2",
     "certifi==2026.7.22",
     "flask==3.1.3",
-    "torch==2.14.0",
-    "transformers==5.18.0",
-    "accelerate==1.15.0",
     "typer==0.29.3",
     "rich==15.0.0",
 ]
 
 [project.optional-dependencies]
+model = [
+    "torch==2.14.0",
+    "transformers==5.18.0",
+    "accelerate==1.15.0",
+]
 dev = [
     "pytest>=9.0.0",
     "pytest-mock>=3.14.0",

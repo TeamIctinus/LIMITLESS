@@ -32,6 +32,8 @@ from typing import Any, Iterable, Optional
 
 from flask import Flask, Response, jsonify, render_template, request
 
+import rules_engine
+
 # ---------------------------------------------------------------------------
 # Paths and configuration
 # ---------------------------------------------------------------------------
@@ -41,6 +43,7 @@ EVENT_LOG = BASE_DIR / "sandbox_events.jsonl"
 SECURITY_LOG = BASE_DIR / "security_events.jsonl"
 SESSION_LOG = BASE_DIR / "sandbox_sessions.jsonl"
 SUPERVISOR_LOG = BASE_DIR / "supervisor_events.jsonl"
+RULES_FILE = BASE_DIR / "project_rules.json"
 
 DEFAULT_WS_URL = os.environ.get(
     "LIMITLESS_WS_URL", "ws://127.0.0.1:8000/ws/events"
@@ -971,6 +974,9 @@ def _no_store(response: Response) -> Response:
     return response
 
 
+_rules_write_lock = threading.Lock()
+
+
 @app.get("/")
 def index() -> str:
     _ensure_started()
@@ -981,12 +987,13 @@ def index() -> str:
         ws_url = _ws_bridge.url
 
     config = {
-        "ws_url": ws_url,
+        "ws_url": ws_url if _ws_bridge.enabled else "",
         "sse_url": "/events-stream",
         "events_url": "/api/events",
         "sessions_url": "/api/sessions",
         "stats_url": "/api/stats",
         "export_url": "/api/export.csv",
+        "rules_url": "/api/rules",
         "replay_limit": REPLAY_LIMIT,
     }
     return render_template("dashboard.html", config=config)
@@ -1110,6 +1117,82 @@ def api_stats() -> Response:
     _ensure_started()
 
     return _no_store(jsonify(_stats(_load_sessions())))
+
+
+# ---- Rules engine ---------------------------------------------------------
+
+
+def _serialize_rules() -> list[dict[str, Any]]:
+    rules = rules_engine.load_rules(RULES_FILE)
+    return [rule.to_dict() for rule in rules.values()]
+
+
+@app.get("/api/rules")
+def api_rules_list() -> Response:
+    rules = _serialize_rules()
+    return _no_store(jsonify({"rules": rules, "count": len(rules)}))
+
+
+@app.post("/api/rules")
+def api_rules_create() -> Response:
+    payload = request.get_json(silent=True)
+
+    try:
+        rule = rules_engine.validate_rule_payload(payload)
+    except ValueError as exc:
+        return _no_store(jsonify({"error": str(exc)})), 400
+
+    with _rules_write_lock:
+        rules = dict(rules_engine.load_rules(RULES_FILE))
+
+        if rule.id in rules:
+            return _no_store(
+                jsonify({"error": f"rule '{rule.id}' already exists"})
+            ), 409
+
+        rules[rule.id] = rule
+        rules_engine.save_rules(rules, RULES_FILE)
+
+    return _no_store(jsonify({"rule": rule.to_dict()})), 201
+
+
+@app.put("/api/rules/<rule_id>")
+def api_rules_update(rule_id: str) -> Response:
+    payload = request.get_json(silent=True)
+
+    with _rules_write_lock:
+        rules = dict(rules_engine.load_rules(RULES_FILE))
+
+        if rule_id not in rules:
+            return _no_store(
+                jsonify({"error": f"rule '{rule_id}' not found"})
+            ), 404
+
+        try:
+            rule = rules_engine.validate_rule_payload(payload, rule_id=rule_id)
+        except ValueError as exc:
+            return _no_store(jsonify({"error": str(exc)})), 400
+
+        rules[rule_id] = rule
+        rules_engine.save_rules(rules, RULES_FILE)
+
+    return _no_store(jsonify({"rule": rule.to_dict()}))
+
+
+@app.delete("/api/rules/<rule_id>")
+def api_rules_delete(rule_id: str) -> Response:
+    with _rules_write_lock:
+        rules = dict(rules_engine.load_rules(RULES_FILE))
+
+        if rule_id not in rules:
+            return _no_store(
+                jsonify({"error": f"rule '{rule_id}' not found"})
+            ), 404
+
+        del rules[rule_id]
+        rules_engine.save_rules(rules, RULES_FILE)
+
+    return _no_store(jsonify({"deleted": rule_id}))
 
 
 @app.get("/api/export.csv")

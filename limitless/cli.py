@@ -105,11 +105,12 @@ def policy_test():
         expected_block = is_sensitive or is_destructive
         actual_block = decision == "BLOCK"
 
-        status = "✓ PASS" if (expected_block == actual_block) else "✗ FAIL"
-        if status.startswith("✓"):
+        passed_bool = expected_block == actual_block
+        status = "PASS" if passed_bool else "FAIL"
+        if passed_bool:
             passed += 1
 
-        color = "green" if status.startswith("✓") else "red"
+        color = "green" if passed_bool else "red"
         console.print(f"  [{color}]{status}[/{color}] {action:12} | {target:30} | {decision:5} | {risk}")
 
     console.print(f"\n[bold]Results: {passed}/{total} tests passed[/bold]")
@@ -533,7 +534,7 @@ def demo(
 @app.command("version")
 def version():
     """Show version information."""
-    console.print("limitless 0.1.0")
+    console.print("limitless 0.2.0")
     console.print("AI Security Lab - Policy engine, sandbox runtime, and attack campaign framework")
 
 
@@ -550,7 +551,7 @@ def doctor():
     ]
 
     for name, status in checks:
-        console.print(f"  [green]✓[/green] {name}: {status}")
+        console.print(f"  [green]OK[/green] {name}: {status}")
 
     # Check optional dependencies
     optional = [
@@ -564,9 +565,9 @@ def doctor():
     for module, desc in optional:
         try:
             __import__(module)
-            console.print(f"  [green]✓[/green] {module}: {desc}")
+            console.print(f"  [green]OK[/green] {module}: {desc}")
         except ImportError:
-            console.print(f"  [yellow]✗[/yellow] {module}: {desc} (not installed)")
+            console.print(f"  [yellow]MISSING[/yellow] {module}: {desc} (not installed)")
 
     console.print("\n[green]Environment check complete![/green]")
 

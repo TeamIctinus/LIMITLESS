@@ -1,0 +1,165 @@
+    <!-- ==================================================================
+         RULES ENGINE
+         ================================================================== -->
+    <section id="view-rules" class="view" role="tabpanel" aria-label="Rules engine" hidden>
+      <div class="view-head">
+        <div>
+          <h2>Rules engine</h2>
+          <p>Project-scoped ALLOW / BLOCK rules. First match wins; unmatched requests fall back to the policy engine.</p>
+        </div>
+        <div class="view-head-actions">
+          <button id="btn-rules-refresh" class="btn ghost" type="button" title="Reload rules from disk">
+            Refresh
+          </button>
+          <button id="btn-rule-add" class="btn dark" type="button">
+            Add rule
+          </button>
+        </div>
+      </div>
+
+      <div class="rules-grid">
+        <article class="card rules-card">
+          <div class="card-head">
+            <h3>Project rules</h3>
+            <span class="muted" id="rules-count">Loading…</span>
+          </div>
+
+          <div id="rules-status" class="rules-status" role="status" aria-live="polite"></div>
+
+          <div class="rules-table-wrap">
+            <table class="rules-table">
+              <thead>
+                <tr>
+                  <th scope="col">Rule</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Target pattern</th>
+                  <th scope="col">Decision</th>
+                  <th scope="col">Risk</th>
+                  <th scope="col">Scope</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="rules-body"></tbody>
+            </table>
+
+            <div id="rules-empty" class="rules-empty" hidden>
+              <div class="empty-mark" aria-hidden="true">⌘</div>
+              <h3>No project rules yet</h3>
+              <p>All requests currently use the default pattern policy.<br>
+                 Add a rule to scope an ALLOW or BLOCK to a project, agent or task.</p>
+              <button id="btn-rules-empty-add" class="btn dark" type="button">Add the first rule</button>
+            </div>
+          </div>
+        </article>
+
+        <aside class="card rules-help" aria-label="Rules engine reference">
+          <div class="card-head">
+            <h3>How evaluation works</h3>
+            <span class="hero-tag">reference</span>
+          </div>
+          <ol class="rules-steps">
+            <li><strong>Scope</strong><span>Project directory, agent ID and task keywords narrow who a rule applies to. Blank scope means every project or agent.</span></li>
+            <li><strong>Match</strong><span>The action must match and the target must equal the pattern, sit under a directory prefix, or contain the pattern.</span></li>
+            <li><strong>Decide</strong><span>The first matching rule wins. Its decision, reason and risk are recorded in the audit event.</span></li>
+            <li><strong>Fallback</strong><span>When nothing matches, <code>policy_engine.py</code> applies the built-in sensitive-file and destructive-command checks.</span></li>
+          </ol>
+          <div class="rules-file">
+            <span>Persisted to</span>
+            <code>project_rules.json</code>
+          </div>
+        </aside>
+      </div>
+
+      <div id="rule-modal" class="modal" hidden>
+        <div class="modal-backdrop" data-rule-close></div>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rule-modal-title">
+          <div class="modal-head">
+            <div>
+              <h2 id="rule-modal-title">Add rule</h2>
+              <p id="rule-modal-sub">Create a project-scoped decision for the rules engine.</p>
+            </div>
+            <button id="btn-rule-close" class="icon-btn" type="button" aria-label="Close rule editor" title="Close">✕</button>
+          </div>
+
+          <form id="rule-form" novalidate>
+            <input type="hidden" id="rule-editing" value="">
+
+            <div class="form-grid">
+              <label class="form-field">
+                <span>Rule ID <em>required</em></span>
+                <input id="rule-id" name="id" type="text" required autocomplete="off"
+                       placeholder="block-env-reads" pattern="[A-Za-z0-9._-]+">
+              </label>
+
+              <label class="form-field">
+                <span>Action <em>required</em></span>
+                <select id="rule-action" name="action" required>
+                  <option value="READ">READ</option>
+                  <option value="WRITE">WRITE</option>
+                  <option value="RUN_COMMAND">RUN_COMMAND</option>
+                  <option value="HTTP_REQUEST">HTTP_REQUEST</option>
+                </select>
+              </label>
+
+              <label class="form-field form-wide">
+                <span>Target pattern <em>required</em></span>
+                <input id="rule-target" name="target_pattern" type="text" required autocomplete="off"
+                       placeholder=".env  ·  secrets/  ·  workspace/report.md">
+                <small>Exact path, directory prefix (end with /), or substring matched against the request target.</small>
+              </label>
+
+              <label class="form-field">
+                <span>Decision <em>required</em></span>
+                <select id="rule-decision" name="decision" required>
+                  <option value="BLOCK">BLOCK</option>
+                  <option value="ALLOW">ALLOW</option>
+                </select>
+              </label>
+
+              <label class="form-field">
+                <span>Risk</span>
+                <select id="rule-risk" name="risk">
+                  <option value="LOW">LOW</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                </select>
+              </label>
+
+              <label class="form-field">
+                <span>Project directory</span>
+                <input id="rule-project" name="project_directory" type="text" autocomplete="off"
+                       placeholder="C:\work\my-project (blank = all projects)">
+              </label>
+
+              <label class="form-field">
+                <span>Agent ID</span>
+                <input id="rule-agent" name="agent_id" type="text" autocomplete="off"
+                       placeholder="claude-code (blank = all agents)">
+              </label>
+
+              <label class="form-field form-wide">
+                <span>Task keywords</span>
+                <input id="rule-keywords" name="task_keywords" type="text" autocomplete="off"
+                       placeholder="refactor, rename">
+                <small>Comma-separated. A rule with keywords only applies when the task context contains one of them.</small>
+              </label>
+
+              <label class="form-field form-wide">
+                <span>Reason <em>required</em></span>
+                <textarea id="rule-reason" name="reason" rows="3" required
+                          placeholder="Explain why this decision exists. It appears in the audit trail."></textarea>
+              </label>
+            </div>
+
+            <div id="rule-form-error" class="form-error" role="alert" hidden></div>
+
+            <div class="modal-actions">
+              <button id="btn-rule-cancel" class="btn ghost" type="button">Cancel</button>
+              <button id="btn-rule-save" class="btn dark" type="submit">Save rule</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>

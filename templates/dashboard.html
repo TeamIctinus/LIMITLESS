@@ -24,6 +24,7 @@
     <nav id="main-tabs" role="tablist" aria-label="Dashboard sections">
       <button type="button" data-view="overview" class="active" role="tab" aria-selected="true">Overview</button>
       <button type="button" data-view="live" role="tab" aria-selected="false">Live monitor</button>
+      <button type="button" data-view="rules" role="tab" aria-selected="false">Rules</button>
     </nav>
 
     <div class="header-actions">
@@ -294,6 +295,8 @@
         </aside>
       </main>
     </section>
+
+    {% include "rules.html" %}
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -301,6 +304,7 @@
   <script>
     window.LIMITLESS_CONFIG = {{ config | tojson }};
   </script>
+  <script src="{{ url_for('static', filename='rules.js') }}"></script>
   <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
 </body>
 </html>

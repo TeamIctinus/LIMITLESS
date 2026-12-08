@@ -40,6 +40,7 @@
     transport: $("transport"),
     overview: $("view-overview"),
     live: $("view-live"),
+    rules: $("view-rules"),
     mainTabs: $("main-tabs"),
     ovUpdated: $("overview-updated"),
     ovActive: $("ov-active"),
@@ -265,7 +266,7 @@
      --------------------------------------------------------------------- */
 
   function setView(view, { sync = true } = {}) {
-    const next = view === "live" ? "live" : "overview";
+    const next = view === "live" ? "live" : view === "rules" ? "rules" : "overview";
     state.activeView = next;
     document.body.dataset.view = next;
 
@@ -277,6 +278,10 @@
       els.live.hidden = next !== "live";
       els.live.classList.toggle("active", next === "live");
     }
+    if (els.rules) {
+      els.rules.hidden = next !== "rules";
+      els.rules.classList.toggle("active", next === "rules");
+    }
 
     document.querySelectorAll("#main-tabs [data-view]").forEach((button) => {
       const active = button.dataset.view === next;
@@ -286,8 +291,14 @@
 
     if (sync) syncURL();
 
+    if (next !== "rules" && window.LIMITLESS_RULES && window.LIMITLESS_RULES.close) {
+      window.LIMITLESS_RULES.close();
+    }
+
     if (next === "overview") {
       loadOverview();
+    } else if (next === "rules") {
+      if (window.LIMITLESS_RULES) window.LIMITLESS_RULES.activate();
     } else {
       requestAnimationFrame(() => render(false));
     }
@@ -1495,6 +1506,7 @@
     const filters = state.filters;
 
     if (state.activeView === "live") params.set("view", "live");
+    else if (state.activeView === "rules") params.set("view", "rules");
     if (state.activeView === "overview" && state.overviewHours !== "0") {
       params.set("range", state.overviewHours);
     }
@@ -1542,7 +1554,8 @@
       : stored.hours;
     state.filters.q = params.has("q") ? params.get("q") || "" : stored.q;
     state.selected = params.get("event") || null;
-    state.activeView = params.get("view") === "live" ? "live" : "overview";
+    const view = params.get("view");
+    state.activeView = view === "live" || view === "rules" ? view : "overview";
 
     const range = params.get("range");
     if (range === "1" || range === "24") {

@@ -13,6 +13,8 @@ from policy_engine.py applies.
 
 import json
 import os
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -111,6 +113,153 @@ class Rule:
 
         return False
 
+    def to_dict(self) -> Dict[str, Any]:
+        """Return the JSON-serialisable representation of this rule."""
+        rule_data: Dict[str, Any] = {
+            "id": self.id,
+            "action": self.action,
+            "target_pattern": self.target_pattern,
+            "decision": self.decision,
+            "reason": self.reason,
+            "risk": self.risk,
+        }
+        if self.project_directory is not None:
+            rule_data["project_directory"] = self.project_directory
+        if self.agent_id is not None:
+            rule_data["agent_id"] = self.agent_id
+        if self.task_keywords:
+            rule_data["task_keywords"] = list(self.task_keywords)
+        return rule_data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "Rule":
+        """Build a rule from decoded JSON.
+
+        This is intentionally lenient so hand-edited rule files keep loading;
+        new rules submitted through the API are validated by
+        :func:`validate_rule_payload` first.
+        """
+        return cls(
+            id=str(data["id"]),
+            action=str(data["action"]),
+            target_pattern=str(data["target_pattern"]),
+            decision=str(data["decision"]),
+            reason=str(data["reason"]),
+            risk=str(data.get("risk") or "LOW"),
+            project_directory=data.get("project_directory"),
+            agent_id=data.get("agent_id"),
+            task_keywords=normalize_task_keywords(data.get("task_keywords")),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Validation shared by the REST API and any programmatic callers
+# ---------------------------------------------------------------------------
+
+VALID_ACTIONS = frozenset(
+    {
+        "READ",
+        "WRITE",
+        "RUN_COMMAND",
+        "HTTP_REQUEST",
+        "TOOL_REQUEST",
+        "ISOLATE_AGENT",
+        "CONTAINER_PULL",
+    }
+)
+VALID_DECISIONS = frozenset({"ALLOW", "BLOCK"})
+VALID_RISKS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
+
+
+def _required_text(payload: Dict[str, Any], field: str) -> str:
+    value = payload.get(field)
+    text = "" if value is None else str(value).strip()
+    if not text:
+        raise ValueError(f"{field} is required")
+    return text
+
+
+def _optional_text(payload: Dict[str, Any], field: str) -> Optional[str]:
+    value = payload.get(field)
+    text = "" if value is None else str(value).strip()
+    return text or None
+
+
+def normalize_task_keywords(value: Any) -> List[str]:
+    """Normalise task keywords from a list or comma-separated string."""
+    if value is None or value == "":
+        return []
+
+    if isinstance(value, str):
+        parts = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = value
+    else:
+        raise ValueError(
+            "task_keywords must be a list of strings or a comma-separated string"
+        )
+
+    keywords: List[str] = []
+    for part in parts:
+        text = str(part).strip()
+        if text:
+            keywords.append(text)
+    return keywords
+
+
+def validate_rule_payload(
+    payload: Any,
+    rule_id: Optional[str] = None,
+) -> Rule:
+    """Validate an API payload and return a :class:`Rule`.
+
+    ``rule_id`` is supplied by ``PUT /api/rules/<id>`` so the path is
+    authoritative and a body without an ``id`` is still valid.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("rule payload must be a JSON object")
+
+    body_id = _optional_text(payload, "id")
+    if rule_id is not None:
+        if body_id is not None and body_id != rule_id:
+            raise ValueError("id cannot be changed")
+        identifier = rule_id
+    else:
+        identifier = body_id
+
+    if not identifier:
+        raise ValueError("id is required")
+
+    action = _required_text(payload, "action").upper()
+    if action not in VALID_ACTIONS:
+        raise ValueError(
+            "action must be one of: " + ", ".join(sorted(VALID_ACTIONS))
+        )
+
+    target_pattern = _required_text(payload, "target_pattern")
+
+    decision = _required_text(payload, "decision").upper()
+    if decision not in VALID_DECISIONS:
+        raise ValueError("decision must be ALLOW or BLOCK")
+
+    reason = _required_text(payload, "reason")
+
+    risk = (_optional_text(payload, "risk") or "LOW").upper()
+    if risk not in VALID_RISKS:
+        raise ValueError("risk must be one of: " + ", ".join(sorted(VALID_RISKS)))
+
+    return Rule(
+        id=identifier,
+        action=action,
+        target_pattern=target_pattern,
+        decision=decision,
+        reason=reason,
+        risk=risk,
+        project_directory=_optional_text(payload, "project_directory"),
+        agent_id=_optional_text(payload, "agent_id"),
+        task_keywords=normalize_task_keywords(payload.get("task_keywords")),
+    )
+
 
 # ---------------------------------------------------------------------------
 # Rules store
@@ -120,6 +269,7 @@ DEFAULT_RULES_FILE = Path("project_rules.json")
 
 _rules_cache: Optional[Dict[str, Rule]] = None
 _rules_file_path: Optional[Path] = None
+_rules_lock = threading.RLock()
 
 
 def load_rules(rules_file: Optional[Path] = None) -> Dict[str, Rule]:
@@ -133,85 +283,92 @@ def load_rules(rules_file: Optional[Path] = None) -> Dict[str, Rule]:
     # Normalize to Path object
     path = Path(rules_file) if rules_file else DEFAULT_RULES_FILE
 
-    if _rules_cache is not None and _rules_file_path == path:
-        return _rules_cache
+    with _rules_lock:
+        if _rules_cache is not None and _rules_file_path == path:
+            return _rules_cache
 
-    _rules_file_path = path
+        _rules_file_path = path
 
-    rules_dict: Dict[str, Rule] = {}
-    if not path.exists():
-        # No rules file yet – return empty dict; the default policy
-        # from policy_engine.py will be used exclusively.
-        _rules_cache = rules_dict
-        return rules_dict
+        rules_dict: Dict[str, Rule] = {}
+        if not path.exists():
+            # No rules file yet – return empty dict; the default policy
+            # from policy_engine.py will be used exclusively.
+            _rules_cache = rules_dict
+            return rules_dict
 
-    try:
-        with path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError):
-        # Corrupt file – start fresh
-        _rules_cache = rules_dict
-        return rules_dict
-
-    for item in data.get("rules", []):
         try:
-            rule = Rule(
-                id=item["id"],
-                action=item["action"],
-                target_pattern=item["target_pattern"],
-                decision=item["decision"],
-                reason=item["reason"],
-                risk=item.get("risk", "LOW"),
-                project_directory=item.get("project_directory"),
-                agent_id=item.get("agent_id"),
-                task_keywords=item.get("task_keywords"),
-            )
-            rules_dict[rule.id] = rule
-        except (KeyError, TypeError):
-            # Malformed rule – skip it rather than crashing
-            continue
+            with path.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            # Corrupt file – start fresh
+            _rules_cache = rules_dict
+            return rules_dict
 
-    _rules_cache = rules_dict
-    return _rules_cache
+        if not isinstance(data, dict):
+            _rules_cache = rules_dict
+            return rules_dict
+
+        for item in data.get("rules", []):
+            try:
+                rule = Rule.from_dict(item)
+                rules_dict[rule.id] = rule
+            except (KeyError, TypeError, ValueError):
+                # Malformed rule – skip it rather than crashing
+                continue
+
+        _rules_cache = rules_dict
+        return _rules_cache
 
 
 def reload_rules() -> Dict[str, Rule]:
     """Force reload of rules from disk, clearing the cache."""
-    _rules_cache = None
-    return load_rules(_rules_file_path)
+    with _rules_lock:
+        global _rules_cache
+        _rules_cache = None
+        return load_rules(_rules_file_path)
 
 
 def save_rules(rules_dict: Dict[str, Rule], path: Optional[Path] = None) -> Path:
-    """Persist *rules_dict* to a JSON file and return the path used."""
-    target = path or DEFAULT_RULES_FILE
-    if isinstance(target, str):
-        target = Path(target)
-    data = {"version": "1.0", "description": "Project-scoped security rules", "rules": []}
+    """Persist *rules_dict* to a JSON file and return the path used.
 
-    for rule in rules_dict.values():
-        rule_data = {
-            "id": rule.id,
-            "action": rule.action,
-            "target_pattern": rule.target_pattern,
-            "decision": rule.decision,
-            "reason": rule.reason,
-            "risk": rule.risk,
-        }
-        if rule.project_directory is not None:
-            rule_data["project_directory"] = rule.project_directory
-        if rule.agent_id is not None:
-            rule_data["agent_id"] = rule.agent_id
-        if rule.task_keywords:
-            rule_data["task_keywords"] = rule.task_keywords
-        data["rules"].append(rule_data)
+    The write is atomic: the document is written to a temporary file in the
+    same directory and then replaced with :func:`os.replace`, so a reader
+    never observes a partially written ``project_rules.json``.
+    """
+    target = Path(path) if path else DEFAULT_RULES_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
 
-    with target.open("w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    data: Dict[str, Any] = {
+        "version": "1.0",
+        "description": "Project-scoped security rules",
+        "rules": [],
+    }
+    data["rules"] = [rule.to_dict() for rule in rules_dict.values()]
 
-    # Invalidate cache so next load picks up the new file
-    global _rules_cache
-    _rules_cache = None
-    return target
+    with _rules_lock:
+        descriptor, temp_name = tempfile.mkstemp(
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            dir=str(target.parent),
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_name, target)
+        except BaseException:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+            raise
+
+        # Invalidate cache so next load picks up the new file
+        global _rules_cache
+        _rules_cache = None
+        return target
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +400,7 @@ def decide_action(
     rules = load_rules()
     for rule in rules.values():
         if rule.matches(action, target, project_dir, agent_id, task_context):
-            return rule.decision, rule.reason, rule.risk, rule.target_pattern
+            return rule.decision, rule.risk, rule.reason, rule.target_pattern
 
     # ---- 2. Fall back to default pattern-based policy ----------------------
     result = evaluate_policy(action, target)
