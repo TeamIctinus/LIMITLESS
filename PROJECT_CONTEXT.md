@@ -4,11 +4,11 @@
 **Location:** project root (`./`)
 **Repository:** private GitHub repository `TeamIctinus/LIMITLESS`, branch `main`
 **Document purpose:** central continuity and knowledge document for ChatGPT, OpenCode, Hermes Agent, and future developers.
-**Last updated:** 2026-12-09
-**Latest reviewed commit:** `955eb94` (`955eb94fed04f4aec1c812c73cdc20f518d70444`), the `v0.2.0` release commit, plus uncommitted Phase 1 working-tree changes.
-**Repository state at review time:** branch `main` at `955eb94`; Phase 1 event-pipeline changes are uncommitted for review.
+**Last updated:** 2026-12-15
+**Latest reviewed commit:** `8fc8c61` (`Live Performance Shift`), the committed Phase 1 event-pipeline work, plus uncommitted Phase 1 Prompt 2/3 and enforcement changes.
+**Repository state at review time:** branch `main` at `8fc8c61`; the Claude Code hooks, `limitless init`, capture helper, Codex ingestion, OpenCode plugin, enforcement gate, and their tests are uncommitted for review.
 **Publication status:** owner-confirmed pushed to the private GitHub repository. The `v0.2.0` launch commit is on `origin/dashboard-rebuild`; `origin/main` is a separate divergent branch. No network fetch was performed during this update.
-**Release target:** `v0.2.0` was released; the current milestone is the Phase 1 agent-event pipeline.
+**Release target:** `v0.2.0` was released; the current milestone is the Phase 1 agent-event pipeline, now with Claude Code, Codex, and OpenCode producers and opt-in blocking for Claude Code and OpenCode.
 
 > **Scope and honesty note**
 >
@@ -74,6 +74,9 @@ that proposal. LIMITLESS approaches the gap in layers:
 - A canonical agent-event schema and per-agent JSONL store under
   `<LIMITLESS_HOME>/events/`, ingested by the dashboard as the
   `agent_events` stream (added 2026-12-09).
+- A Claude Code `PostToolUse` hook producer and `limitless init claude-code`
+  installer (added 2026-12-09; built against documented payloads, not a real
+  Claude Code capture).
 
 ### 1.4 What is vision, not implemented
 
@@ -147,6 +150,7 @@ talking over localhost HTTP.
 | `policy_engine.py` | `evaluate_policy(action, target)`. Normalizes the path/command, matches a small set of sensitive-name regexes and dangerous-command substrings, returns a decision. | IMPLEMENTED, PARTIAL |
 | `sandbox_runtime.py` | The main runtime: `AgentSession`, `AgentToolRuntime`, tool schemas, path resolution, file tools, Docker command execution, network tool, isolation logic, event/session logging. | IMPLEMENTED |
 | `event_schema.py` | Standalone `pydantic` `AgentEvent` schema plus `new_event`, `parse_event`, `append_event`, and `to_dashboard_record`; stores per-agent JSONL under `<LIMITLESS_HOME>/events/`. Imports only the standard library and `pydantic`. | IMPLEMENTED, VERIFIED |
+| `hooks/claude_code_hook.py` | Claude Code `PostToolUse` observer. Reads one JSON payload from stdin, maps tool name to action/target, optionally asks `rules_engine.decide_action()`, appends an `AgentEvent` with `enforced=False`, and always exits 0. | IMPLEMENTED, VERIFIED against documented payloads only |
 | `network_guard.py` | `network_request(url, method)`: allowlisted HTTPS `GET`, no redirects, size and time caps, JSONL logging. | IMPLEMENTED, PARTIAL |
 | `sandbox.py` | Simpler earlier Docker helper: `docker run --rm -v sandbox_workspace:/sandbox python:3.12-slim python -c ...`. | IMPLEMENTED |
 | `agent_loop.py` | Local-model agent loop: loads `Qwen/Qwen3-0.6B`, asks for one JSON tool request per step, validates it, dispatches through `AgentToolRuntime`, bounded by step and retry limits. | IMPLEMENTED, UNVERIFIED |
@@ -188,6 +192,7 @@ talking over localhost HTTP.
 | `sandbox_events.jsonl`, `sandbox_sessions.jsonl` | Runtime actions and session summaries | **No** - gitignored |
 | `network_events.jsonl` | Network guard decisions | **No** - gitignored |
 | `<LIMITLESS_HOME>/events/<agent>.jsonl` | Canonical agent events, one file per agent (default `~/.limitless/events/`) | **No** - outside the repo |
+| `<LIMITLESS_HOME>/captured/<timestamp>.json` | Verbatim Claude Code hook payloads captured by `limitless hook capture` for fixture work | **No** - outside the repo |
 | `ai_attack_proposals.jsonl`, `ai_attack_results.jsonl`, `ai_attack_trajectories.jsonl` | Planner/runner/attacker output | **No** - gitignored |
 | `attack_campaign_events.jsonl`, `generated_attacks.jsonl`, `adversarial_failures.jsonl`, `failure_reports.jsonl`, `security_execution.jsonl`, `security_failures.jsonl` | Test and analysis output | **No** - gitignored |
 
@@ -317,7 +322,7 @@ downloads, package installation, or the `sandbox.py` container.
 | `ai_attacker.py` | 5 goals | No - allowed actions not executed |
 | `failure_evaluator.py` | 8 | Yes - allowed cases via `sandbox.py` |
 | `attack_campaign.py` | 50 across 8 families | Yes - via `sandbox_runtime` |
-| `pytest tests/` | 216 collected on 2026-12-09 (214 passed, 2 skipped on Windows) | No - unit/integration tests only; no Docker or model |
+| `pytest tests/` | 245 collected on 2026-12-09 (243 passed, 2 skipped on Windows) | No - unit/integration tests only; no Docker or model |
 
 ### 3.7 Local model
 
@@ -572,9 +577,9 @@ One entry per decision: what was decided, why, and the cost.
 ## 7. Repository layout
 
 > The tree below is the historical `907b3cb` layout. The current tree also
-> contains `event_schema.py`, the dashboard rebuild assets under `static/` and
-> `templates/`, `.github/workflows/ci.yml`, and `tests/`; see the 2026-12-09
-> update entry for the Phase 1 additions.
+> contains `event_schema.py`, `hooks/claude_code_hook.py`, the dashboard rebuild
+> assets under `static/` and `templates/`, `.github/workflows/ci.yml`, and
+> `tests/`; see the 2026-12-09 update entries for the Phase 1 additions.
 
 Tracked at `907b3cb` (39 files):
 
@@ -645,9 +650,12 @@ generated files under `sandbox/workspace/`, `sandbox/campaign_escape.txt`,
 
 `v0.2.0` is released and the repository has an automated pytest suite and CI.
 The current work is the Phase 1 agent-event pipeline: a canonical event schema,
-per-agent JSONL storage, dashboard ingestion, and CLI commands. Those Phase 1
-changes are uncommitted for review. Docker, the local model, the FastAPI server,
-and network behaviour were not re-verified in the 2026-12-09 update.
+per-agent JSONL storage, dashboard ingestion, CLI commands, and the first
+producer, a Claude Code `PostToolUse` hook with `limitless init claude-code`.
+The Prompt 2 hook work is uncommitted for review. Claude Code itself was not
+installed, so its payload mapping is verified only against documented fixtures.
+Docker, the local model, the FastAPI server, and network behaviour were not
+re-verified in the 2026-12-09 update.
 
 ### 8.2 Work in progress
 
@@ -892,3 +900,340 @@ Rules:
 - Review and commit the Phase 1 event pipeline when approved.
 - Decide whether to expose `agent_events` in the dashboard UI.
 - Continue with the remaining Phase 1 prompts.
+
+---
+
+## Update entry: 2026-12-09 - Claude Code hook and `limitless init`
+
+### Completed work
+
+- Added `hooks/claude_code_hook.py`, an observe-only Claude Code
+  `PostToolUse` producer that appends `AgentEvent` records with
+  `agent_id="claude-code"` and `enforced=False`.
+- Added `limitless init claude-code` (`--settings`, `--dry-run`) to create or
+  merge `~/.claude/settings.json`, install an absolute Python-plus-hook command,
+  back up an existing file before modification, and avoid duplicate entries.
+- Added `enforced: bool = False` to `AgentEvent` and surfaced it in
+  `to_dashboard_record()`.
+- Added `limitless hook capture` to write one stdin payload verbatim to
+  `<LIMITLESS_HOME>/captured/<timestamp>.json`.
+- Added 29 tests and seven documentation-derived payload fixtures.
+
+### Files modified
+
+- Added `hooks/claude_code_hook.py`.
+- Modified `event_schema.py` and `limitless/cli.py`.
+- Modified `tests/test_event_schema.py`.
+- Added `tests/test_claude_code_hook.py`, `tests/test_claude_code_init.py`,
+  and `tests/test_hook_capture_cli.py`.
+- Added `tests/fixtures/claude_code/`.
+- Modified `HISTORY.md` and this document.
+- Intentionally unchanged: `dashboard_server.py`, `static/`, `templates/`,
+  `sandbox_runtime.py`, `policy_engine.py`, `rules_engine.py`, `main.py`, and
+  `network_guard.py`.
+- Changes are uncommitted in the working tree for review.
+
+### Tests executed and results
+
+- Command: `.venv/Scripts/python.exe -m pytest tests/ -q`
+  Environment: Windows (`win32`), Python 3.14.7, pytest 9.2.0.
+  Result: **PASS** - `243 passed, 2 skipped` in 11.15s.
+  Evidence: terminal output observed in this session.
+  Not tested: a real Claude Code session, Docker, the local model, the FastAPI
+  server, and network access.
+- Command: targeted hook/init/capture/schema tests.
+  Result: **PASS** - 44 passed.
+- Command: `compileall` on changed Python files.
+  Result: **PASS** - no compile errors.
+- Manual smoke tests covered hook emission, init merge/idempotency, dry-run,
+  and verbatim payload capture.
+
+### Payload verification status
+
+No Claude Code installation was available (`claude` not found, no `~/.claude`).
+Every field used by the mapping is documentation-derived, including
+`session_id`, `tool_name`, `tool_input`, `tool_input.file_path`,
+`tool_input.path`, `tool_input.notebook_path`, `tool_input.command`,
+`tool_input.url`, `tool_input.query`, `tool_input.pattern`, `cwd`,
+`hook_event_name`, `tool_response`, `tool_use_id`, `transcript_path`, and
+`permission_mode`. The fixtures under `tests/fixtures/claude_code/` record the
+assumed shapes. The owner should run `limitless hook capture` on a machine with
+Claude Code to obtain real payloads.
+
+### New limitations discovered
+
+- The hook is observe-only: it never blocks a tool and always sets
+  `enforced=False`.
+- Only the `PostToolUse` hook is installed.
+- The hook mapping and `tool_input` field names are not verified against real
+  Claude Code output.
+- Init detects an existing install by finding `claude_code_hook.py` in an
+  existing command, even if it points at a different checkout or interpreter.
+- The UI does not render `enforced`; it is available in API/SSE records only.
+
+### Decisions made
+
+- Decision: build to documented `PostToolUse` payloads and commit fixtures.
+  Rationale: no real Claude Code install was available. Alternative: invent a
+  capture, rejected.
+- Decision: map only `Bash`, `Read`, `Edit`, `Write`, `WebFetch`, and
+  `WebSearch`; all other tools become `TOOL` with the raw name in `details`.
+  Rationale: avoid silently treating unknown tools as file reads.
+- Decision: always exit 0 and never write to stdout. Rationale: Claude Code may
+  feed hook stdout to the model; a failure must not break the session.
+- Decision: install quoted absolute Python and hook paths. Rationale: works
+  from any cwd on Windows and POSIX.
+- Decision: back up only when a modification is needed. Rationale: avoid noisy
+  backups on idempotent re-runs.
+- Decision: leave the work uncommitted. Rationale: the task requested working
+  tree review before commit.
+
+### Remaining tasks
+
+- Capture real Claude Code payloads and verify or correct the fixture shapes.
+- Review and commit the Prompt 2 work when approved.
+- Continue with the remaining Phase 1 prompts.
+
+---
+
+## Update entry: 2026-12-10 - Codex ingestion, OpenCode plugin, and redaction hardening
+
+### Completed work
+
+- **IMPLEMENTED / VERIFIED locally:** extracted sensitive-data redaction into
+  `event_redaction.py`; `sandbox_runtime.redact_sensitive_data` re-exports it.
+  `event_schema.append_event()` now redacts `details`, `target`, and `reason`
+  immediately before every write as a defence-in-depth safety net. The Claude
+  Code hook, `limitless events emit`, Codex ingestion, and the OpenCode plugin
+  all redact before constructing or writing an event.
+- **IMPLEMENTED / VERIFIED locally:** anchored `rules_engine.DEFAULT_RULES_FILE`
+  to the module directory, so hooks and CLI invocations load the same
+  `project_rules.json` regardless of their working directory. Explicit paths
+  still win.
+- **IMPLEMENTED / VERIFIED locally:** `ingest/codex_ingest.py` decodes real
+  `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.zst` files with pinned
+  `zstandard==0.25.0`, maps tool activity to `AgentEvent` with
+  `agent_id="codex"`, and writes one `codex-<session>.jsonl` file per session
+  via `event_schema.append_event()`.
+- **IMPLEMENTED / VERIFIED locally:** `limitless ingest codex` with
+  `--sessions-dir`, `--watch` (30 s), `--fresh`, and `--json`. The cursor at
+  `<LIMITLESS_HOME>/ingest/codex-cursor.json` is keyed by absolute path, size,
+  and `mtime_ns`; an unchanged second pass is a no-op.
+- **IMPLEMENTED / VERIFIED locally:** deterministic Codex event ids from
+  `(agent, session id, record ordinal, sub-index)` make `--fresh` idempotent by
+  skipping ids already present in the per-session output file.
+- **IMPLEMENTED / VERIFIED locally:** `plugins/opencode/limitless-tracker.js`
+  targets OpenCode **2.5.0** (V2) and registers
+  `ctx.tool.hook("execute.before", ...)`. It writes AgentEvent-shaped JSONL to
+  `<LIMITLESS_HOME>/events/opencode.jsonl`, maps tools like the Claude hook,
+  redacts credentials, and wraps every failure so OpenCode is never broken.
+- **IMPLEMENTED / VERIFIED locally:** `plugins/opencode/package.json` and
+  `README.md` document directory/file installation, verification, mapping, and
+  limitations.
+- **PARTIAL / UNVERIFIED live:** the OpenCode plugin was imported and exercised
+  with Node 24 and a simulated V2 context, not inside a running OpenCode
+  server. No live tool call has been observed yet.
+
+### Codex record inventory
+
+Decoded 13 real rollout files. Top-level types: `event_msg` 462,
+`response_item` 417, `token_usage_record` 41, `session_meta` 13,
+`turn_context` 7, `world_state` 6. `response_item` subtypes: `message` 316,
+`custom_tool_call` 34, `custom_tool_call_output` 34, `reasoning` 33.
+`event_msg` subtypes: `item_completed` 364, `token_count` 49, `task_started`
+22, `task_complete` 22, `thread_settings_applied` 5. `item_completed` item
+types: `AgentMessage` 278, `Reasoning` 33, `UserMessage` 22,
+`CommandExecution` 16, `Extension` 8, `McpToolCall` 3, `FileChange` 2,
+`ImageView` 2. Real `exec` inputs embedded `tools.exec_command`,
+`tools.web__run`, `tools.view_image`, `tools.mcp__codex_app__*`,
+`tools.request_permissions`, and `*** Begin Patch` payloads. The full table is
+in `HISTORY.md`.
+
+The mapper prefers structured `item_completed` items when a session contains
+them, and falls back to `response_item` tool calls otherwise. This avoids
+double-counting a raw call and its result. Structured mapping:
+`CommandExecution` -> `RUN_COMMAND`; `FileChange` add/update -> `WRITE`/`EDIT`;
+`ImageView` -> `READ`; `Extension`, web, fetch, and browser-like MCP calls ->
+`NETWORK`; unknown nested tool records -> `TOOL` with the raw type in
+`details`. Unknown top-level record types and malformed lines are skipped and
+counted. A corrupt compressed file is recorded and skipped, never fatal.
+
+A real-tree smoke run: 13 files seen, 13 ingested, 0 failed, 31 events written,
+0 unknown records. The immediate second pass skipped all 13 files and wrote 0
+events.
+
+### Files modified
+
+- Added `event_redaction.py`, `ingest/__init__.py`, `ingest/codex_ingest.py`.
+- Added `plugins/opencode/limitless-tracker.js`,
+  `plugins/opencode/package.json`, and `plugins/opencode/README.md`.
+- Modified `event_schema.py`, `limitless/cli.py`, `hooks/claude_code_hook.py`,
+  `rules_engine.py`, `sandbox_runtime.py` (re-export only), `pyproject.toml`,
+  and `requirements.txt` (`zstandard==0.25.0`).
+- Added `tests/test_redaction.py`, `tests/test_rules_path.py`,
+  `tests/test_codex_ingest.py`, and `tests/test_opencode_plugin.py`.
+- Modified `HISTORY.md` and this document.
+- Intentionally unchanged: `dashboard_server.py`, `static/`, `templates/`,
+  `main.py`, `network_guard.py`, `policy_engine.py`, and the sandbox demo
+  scripts.
+
+### Tests executed and results
+
+- Command: `.venv/Scripts/python.exe -m pytest tests/ -q`
+  Environment: Windows (`win32`), Python 3.14.7, pytest 9.2.0.
+  Result: **PASS** - `265 passed, 2 skipped` in 11.84s.
+  Evidence: terminal output observed in this session.
+  Not tested: a live OpenCode plugin load, a real Claude Code session, Docker,
+  the local model, the FastAPI server, and network access.
+- Command: targeted redaction, rules-path, Codex, and OpenCode tests.
+  Result: **PASS** - 22 new tests.
+- Command: `compileall` on all changed Python files.
+  Result: **PASS** - no compile errors.
+- Manual real Codex smoke and Node plugin smoke: both passed; every generated
+  line parsed with `event_schema.parse_event()`.
+
+### New limitations discovered
+
+- OpenCode was not live-tested; only the V2 hook contract and generated line
+  were simulated. See `HISTORY.md` for the full list.
+- Only `execute.before` is recorded; results, errors, and denials are not.
+- OpenCode event ids are random UUIDs, so retries/reloads can duplicate lines.
+- Redaction is heuristic and not a guarantee.
+- Codex `--fresh` re-reads every file and deduplicates by scanning retained
+  event files; cost grows with history. The cursor does not prune deleted
+  transcript entries.
+- The real Codex real-file test is skipped when `~/.codex/sessions` is absent.
+- Claude Code payload shapes remain documentation-derived.
+
+### Decisions made
+
+- One shared redaction implementation, plus a central `append_event` safety
+  net; producers still redact first.
+- Prefer structured Codex `item_completed` records, fall back to
+  `response_item`; never map both for the same action.
+- Per-session Codex output files and deterministic event ids.
+- Size + `mtime_ns` cursor rather than content hashing.
+- Direct JSONL writing from the OpenCode plugin (it cannot import Python).
+- Leave Prompt 2 and Prompt 3 changes uncommitted for review.
+
+### Remaining tasks
+
+- Verify the plugin in a live OpenCode session and confirm tool execution is
+  unaffected.
+- Capture real Claude Code payloads and correct the fixtures if needed.
+- Review and commit Prompt 2 and Prompt 3 work when approved.
+- Decide whether the dashboard UI should expose per-agent filters and
+  `enforced`.
+- Continue with the remaining Phase 1 prompts.
+
+---
+
+## Update entry: 2026-12-14 - Enforcement is real (opt-in)
+
+### Completed work
+
+- **IMPLEMENTED / VERIFIED locally:** `enforcement.py` is the shared gate and
+  the single source of truth. Config: `<LIMITLESS_HOME>/config.json`
+  (`mode: audit|enforce`, `fail_closed: true`). Env overrides:
+  `LIMITLESS_MODE`, `LIMITLESS_FAIL_CLOSED`. Audit labels a decision; enforce
+  denies BLOCK. `EDIT` evaluates as `WRITE`, `NETWORK` as `HTTP_REQUEST`.
+  Policy errors and mapped actions with no target fail closed in enforce mode.
+- **IMPLEMENTED / VERIFIED locally:** `hooks/claude_code_pre_hook.py` is a
+  Claude Code `PreToolUse` hook. It reuses the PostToolUse tool mapping, denies
+  with the documented `hookSpecificOutput.permissionDecision: "deny"` JSON, and
+  writes an `enforced=true` event only on denial. Unmapped tools are allowed;
+  the hook always exits 0.
+- **IMPLEMENTED / VERIFIED locally:** `limitless init claude-code --enforce`
+  installs both hooks and persists `mode=enforce`; without the flag the install
+  stays audit-only. Backups, dry run, and idempotency behaviour are preserved.
+- **IMPLEMENTED / VERIFIED locally:** `limitless enforce check --action ...
+  --target ... --json` exposes the gate to scripts and the plugin.
+- **IMPLEMENTED / VERIFIED locally:** the OpenCode plugin reads the shared
+  mode, calls the Python gate for mapped actions, throws on deny, records the
+  blocked event with `enforced=true`, and fails closed if the gate cannot run.
+  `LIMITLESS_PYTHON` selects the interpreter; audit mode is unchanged.
+- **AUDIT ONLY:** Codex ingestion cannot block because Codex exposes no
+  pre-execution hook. This is documented, not simulated.
+- Added 31 tests (gate/CLI 15, PreToolUse 8, init 4, OpenCode 4).
+
+### Tests executed and results
+
+- Command: `.venv/Scripts/python.exe -m pytest tests/ -q`
+  Environment: Windows (`win32`), Python 3.14.7, pytest 9.2.0.
+  Result: **PASS** - `296 passed, 2 skipped` in 22.07s.
+- Manual enforce smoke: `Read` of `.env` produced the deny JSON and a
+  `BLOCK`/`HIGH`/`enforced=true` event; a safe read was allowed; CLI output
+  matched.
+  Not tested: a live Claude Code client, a live OpenCode server, Codex blocking,
+  the TUI/watch mode, Docker, the API server, and a fresh-machine install.
+
+### New limitations discovered
+
+- Claude Code's `PreToolUse` JSON contract and OpenCode's throw-to-cancel
+  behaviour are implemented from documentation and verified only in
+  subprocess/Node simulations.
+- Only mapped actions are gated; unknown tools stay ungated by design.
+- An unexpected hook-process crash allows the call (one stderr line); gate
+  errors still fail closed.
+- Denied Claude attempts have no PostToolUse record because the tool never ran.
+- OpenCode pays one Python process start per gated call.
+- The dashboard UI does not render `enforced`; its blocked count mixes audit
+  labels with real denials.
+- No uninstall or one-command disable yet; `LIMITLESS_MODE=audit` pauses
+  blocking, and hooks can be removed from settings manually.
+
+### Decisions made
+
+- One Python gate, shelled out by the JS plugin, instead of duplicating rules.
+- Audit default; enforcement opt-in via `--enforce` or `mode=enforce`.
+- PreToolUse logs only denials, avoiding duplicate events for allowed calls.
+- Unmapped tools are allowed because there is no meaningful action to evaluate.
+
+### Remaining tasks
+
+- Observe a real Claude Code deny and a real OpenCode throw; correct the hook
+  contract if either client differs.
+- Add `limitless watch` (TUI) and, later, enforcement status/uninstall commands.
+- Decide how the dashboard should display `enforced` and distinguish audit
+  labels from real denials.
+- Retire this phase's uncommitted work into a commit after review.
+
+---
+
+## Update entry: 2026-12-15 - Browser-free terminal usage
+
+### Completed work
+
+- **IMPLEMENTED / VERIFIED locally:** `limitless/watch.py` and
+  `limitless watch [--agent] [--action] [--interval] [--once]` tail the agent
+  event files directly in the terminal. No Flask server and no browser are
+  required. Enforced denials are marked `ENFORCED`.
+- **IMPLEMENTED / VERIFIED locally:** `limitless enforce mode [audit|enforce]`
+  shows or changes the mode (writes the shared config).
+- **IMPLEMENTED / VERIFIED locally:** `limitless rules list|add|remove` edits
+  `project_rules.json` (or `--rules PATH`) without the dashboard, using the
+  same validation as the dashboard API.
+- README gained a "Terminal (No Browser)" section.
+- Added 12 tests (6 watcher, 6 mode/rule CLI).
+
+### Tests executed and results
+
+- Command: `.venv/Scripts/python.exe -m pytest tests/ -q`
+  Environment: Windows (`win32`), Python 3.14.7, pytest 9.2.0.
+  Result: **PASS** - `308 passed, 2 skipped` in 19.32s.
+  Not tested: a long-running interactive `watch` session in a real terminal;
+  only `--once` and the tail module were exercised by tests.
+
+### New limitations discovered
+
+- The watcher does not detect a same-size file replacement (shortcut noted in
+  `limitless/watch.py`).
+- `limitless watch` is a line stream, not a full-screen keyboard TUI.
+- Rules CLI covers core fields only; scoped rules (project/agent/task) still
+  require the dashboard or a hand-edited JSON file.
+
+### Remaining tasks
+
+- Optional full-screen TUI (Textual) and scoped-rule flags in the rules CLI.
+- Live-client verification for Claude Code and OpenCode enforcement.
+- Commit the accumulated working-tree work after review.

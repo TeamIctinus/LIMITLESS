@@ -51,6 +51,7 @@ class AgentEvent(BaseModel):
     decision: Optional[str] = None
     risk: Optional[str] = None
     reason: Optional[str] = None
+    enforced: bool = False
     details: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("event_id")
@@ -227,6 +228,7 @@ def new_event(
     decision: Optional[str] = None,
     risk: Optional[str] = None,
     reason: Optional[str] = None,
+    enforced: bool = False,
     details: Optional[Mapping[str, Any]] = None,
     event_id: Optional[str] = None,
     timestamp: Optional[str] = None,
@@ -250,6 +252,7 @@ def new_event(
         decision=decision,
         risk=risk,
         reason=reason,
+        enforced=enforced,
         details=details if details is not None else {},
         **extra,
     )
@@ -294,6 +297,35 @@ def parse_event(data: AgentEvent | Mapping[str, Any] | str | bytes) -> AgentEven
     return AgentEvent.model_validate(payload)
 
 
+def redact_event(event: AgentEvent | Mapping[str, Any] | str) -> AgentEvent:
+    """Return an event with likely secrets removed from free text fields.
+
+    This is a defence-in-depth safety net for callers that build an event
+    directly.  Producers still redact before construction so the object they
+    log or print is already safe.
+    """
+
+    if not isinstance(event, AgentEvent):
+        event = parse_event(event)
+
+    import event_redaction
+
+    details = event_redaction.redact_sensitive_data(event.details)
+    target = event_redaction.redact_sensitive_data(event.target)
+    reason = event_redaction.redact_sensitive_data(event.reason)
+
+    if details == event.details and target == event.target and reason == event.reason:
+        return event
+
+    return event.model_copy(
+        update={
+            "details": details,
+            "target": target,
+            "reason": reason,
+        }
+    )
+
+
 def append_event(
     event: AgentEvent | Mapping[str, Any] | str,
     *,
@@ -302,12 +334,16 @@ def append_event(
 ) -> Path:
     """Append one event to disk and return the path written.
 
-    The write uses a single ``O_APPEND`` write so concurrent producers do not
-    interleave a line.  Parent directories are created on demand.
+    Likely secrets in ``details``, ``target``, and ``reason`` are redacted
+    immediately before the write.  The write uses a single ``O_APPEND`` write
+    so concurrent producers do not interleave a line.  Parent directories are
+    created on demand.
     """
 
     if not isinstance(event, AgentEvent):
         event = parse_event(event)
+
+    event = redact_event(event)
 
     target = (
         Path(path).expanduser()
@@ -360,6 +396,7 @@ def to_dashboard_record(
             "security_decision": event.decision,
             "risk": event.risk,
             "reason": event.reason,
+            "enforced": event.enforced,
             "resource_type": details.get("resource_type"),
             "matched_pattern": details.get("matched_pattern"),
             "details": details,

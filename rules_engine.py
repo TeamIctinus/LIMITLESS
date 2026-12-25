@@ -265,7 +265,10 @@ def validate_rule_payload(
 # Rules store
 # ---------------------------------------------------------------------------
 
-DEFAULT_RULES_FILE = Path("project_rules.json")
+# Anchor the default to the module directory, not the process working
+# directory, so hooks and the CLI load the same rules regardless of where they
+# are launched from.  Explicit rule-file paths are still honoured unchanged.
+DEFAULT_RULES_FILE = Path(__file__).resolve().parent / "project_rules.json"
 
 _rules_cache: Optional[Dict[str, Rule]] = None
 _rules_file_path: Optional[Path] = None
@@ -275,8 +278,9 @@ _rules_lock = threading.RLock()
 def load_rules(rules_file: Optional[Path] = None) -> Dict[str, Rule]:
     """Load rules from a JSON file and return a dict keyed by rule ID.
 
-    If *rules_file* is None, loads from ``DEFAULT_RULES_FILE`` in the
-    current working directory (or the sandbox workspace if it exists).
+    If *rules_file* is None, loads from ``DEFAULT_RULES_FILE`` next to this
+    module (the repository root), so the result does not depend on the current
+    working directory.
     """
     global _rules_cache, _rules_file_path
 

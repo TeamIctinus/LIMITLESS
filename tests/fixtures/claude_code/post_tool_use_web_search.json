@@ -1,0 +1,20 @@
+{
+  "session_id": "8b1f4a60-3c2d-4e8f-9a71-0d5c2b7e6f10",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-project/8b1f4a60.jsonl",
+  "cwd": "/home/dev/project",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "WebSearch",
+  "tool_input": {
+    "query": "Claude Code PostToolUse hook input",
+    "allowed_domains": [
+      "docs.anthropic.com"
+    ],
+    "blocked_domains": []
+  },
+  "tool_response": {
+    "query": "Claude Code PostToolUse hook input",
+    "results": [],
+    "durationSeconds": 0.5
+  }
+}

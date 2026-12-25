@@ -574,6 +574,7 @@ def events_emit(
 ):
     """Append one event to the per-agent JSONL store."""
 
+    import event_redaction
     import event_schema
 
     parsed_details = None
@@ -595,11 +596,11 @@ def events_emit(
             event_type,
             session_id=session,
             action=action,
-            target=target,
+            target=event_redaction.redact_sensitive_data(target),
             decision=decision,
             risk=risk,
-            reason=reason,
-            details=parsed_details,
+            reason=event_redaction.redact_sensitive_data(reason),
+            details=event_redaction.redact_sensitive_data(parsed_details),
         )
         path = event_schema.append_event(event)
     except (OSError, TypeError, ValueError) as exc:
@@ -659,6 +660,741 @@ def events_path(
         return
 
     console.print(str(path))
+
+
+# ============================================================
+# INGEST SUBCOMMANDS
+# ============================================================
+
+ingest_app = typer.Typer(
+    name="ingest",
+    help="Import events from external agent transcripts",
+    no_args_is_help=True,
+)
+app.add_typer(ingest_app, name="ingest")
+
+
+def _print_ingest_report(report, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(report.as_dict(), default=str))
+        return
+
+    console.print(
+        f"[green]Codex ingestion complete[/green] "
+        f"({report.files_ingested} file(s) ingested)"
+    )
+    console.print(f"  Files seen:       {report.files_seen}")
+    console.print(f"  Files skipped:    {report.files_skipped}")
+    console.print(f"  Files failed:     {report.files_failed}")
+    console.print(f"  Events written:   {report.events_written}")
+    console.print(f"  Already present:  {report.events_existing}")
+    console.print(f"  Unknown records:  {report.unknown_records}")
+
+    if report.sessions:
+        console.print(f"  Sessions:         {', '.join(report.sessions)}")
+
+    for error in report.errors[:10]:
+        console.print(f"  [yellow]Skipped file:[/yellow] {error}")
+
+
+@ingest_app.command("codex")
+def ingest_codex(
+    sessions_dir: Optional[Path] = typer.Option(
+        None,
+        "--sessions-dir",
+        help="Codex sessions root (default: ~/.codex/sessions)",
+    ),
+    watch: bool = typer.Option(
+        False,
+        "--watch",
+        help="Poll for new or changed rollout files every 30 seconds",
+    ),
+    fresh: bool = typer.Option(
+        False,
+        "--fresh",
+        help="Ignore the cursor and re-read every file",
+    ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        "-j",
+        help="Output the first/only pass as JSON",
+    ),
+):
+    """Import Codex rollout transcripts into per-session event files."""
+
+    from ingest.codex_ingest import run_codex_ingest, watch_codex
+
+    def on_report(report) -> None:
+        _print_ingest_report(report, as_json=as_json)
+
+    try:
+        if watch:
+            console.print(
+                "[bold]Watching Codex sessions[/bold] "
+                "(Ctrl+C to stop, 30s interval)"
+            )
+            watch_codex(
+                sessions=sessions_dir,
+                fresh=fresh,
+                on_report=on_report,
+            )
+            return
+
+        report = run_codex_ingest(sessions=sessions_dir, fresh=fresh)
+    except KeyboardInterrupt:
+        return
+    except Exception as exc:  # noqa: BLE001 - keep the CLI usable
+        console.print(f"[red]Codex ingestion failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    _print_ingest_report(report, as_json=as_json)
+
+
+@app.command("watch")
+def watch_events(
+    agent: Optional[str] = typer.Option(
+        None,
+        "--agent",
+        "-a",
+        help="Only show events from this agent id",
+    ),
+    action: Optional[str] = typer.Option(
+        None,
+        "--action",
+        help="Only show this action (READ, RUN_COMMAND, ...)",
+    ),
+    interval: float = typer.Option(
+        0.5,
+        "--interval",
+        help="Poll interval in seconds",
+    ),
+    once: bool = typer.Option(
+        False,
+        "--once",
+        help="Print existing events once and exit",
+    ),
+):
+    """Tail agent events in this terminal (no server, no browser)."""
+
+    import time
+
+    import event_schema
+    from limitless import watch as watch_module
+
+    state = watch_module.WatchState()
+
+    if not once:
+        console.print(
+            f"Watching {event_schema.events_dir()} (Ctrl+C to stop)",
+            markup=False,
+            highlight=False,
+        )
+
+    try:
+        while True:
+            for event in watch_module.read_new_events(state):
+                if agent and event.agent_id.lower() != agent.lower():
+                    continue
+
+                if (
+                    action
+                    and (event.action or "").upper() != action.upper()
+                ):
+                    continue
+
+                console.print(
+                    watch_module.format_event(event),
+                    markup=False,
+                    highlight=False,
+                )
+
+            if once:
+                return
+
+            time.sleep(max(interval, 0.1))
+    except KeyboardInterrupt:
+        return
+
+
+# ============================================================
+# ENFORCEMENT SUBCOMMANDS
+# ============================================================
+
+enforce_app = typer.Typer(
+    name="enforce",
+    help="Enforcement gate commands",
+    no_args_is_help=True,
+)
+app.add_typer(enforce_app, name="enforce")
+
+
+@enforce_app.command("mode")
+def enforce_mode(
+    mode: Optional[str] = typer.Argument(
+        None,
+        help="audit or enforce; omit to show the current mode",
+    ),
+):
+    """Show or set the enforcement mode without the dashboard."""
+
+    import enforcement
+
+    if mode is None:
+        config = enforcement.load_config()
+        console.print(
+            f"mode={config['mode']} "
+            f"fail_closed={str(config['fail_closed']).lower()}"
+        )
+        return
+
+    try:
+        path = enforcement.set_mode(mode)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[green]Enforcement mode set to {mode.strip().lower()}[/green]"
+    )
+    console.print(f"  Config: {path}")
+
+
+rules_app = typer.Typer(
+    name="rules",
+    help="Manage project rules without the dashboard",
+    no_args_is_help=True,
+)
+app.add_typer(rules_app, name="rules")
+
+
+@rules_app.command("list")
+def rules_list(
+    rules_file: Optional[Path] = typer.Option(
+        None,
+        "--rules",
+        help="Rules JSON path (default: project_rules.json)",
+    ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        "-j",
+        help="Output the rules as JSON",
+    ),
+):
+    """List project rules."""
+
+    import rules_engine
+
+    rules = rules_engine.load_rules(rules_file)
+
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {rule_id: rule.to_dict() for rule_id, rule in rules.items()}
+            )
+        )
+        return
+
+    if not rules:
+        console.print(
+            "[yellow]No rules configured. Use `limitless rules add`.[/yellow]"
+        )
+        return
+
+    table = Table(title="Project rules")
+    table.add_column("ID")
+    table.add_column("Action")
+    table.add_column("Target")
+    table.add_column("Decision")
+    table.add_column("Risk")
+
+    for rule in rules.values():
+        table.add_row(
+            rule.id,
+            rule.action,
+            rule.target_pattern,
+            rule.decision,
+            rule.risk,
+        )
+
+    console.print(table)
+
+
+@rules_app.command("add")
+def rules_add(
+    id: str = typer.Option(..., "--id", help="Rule id"),
+    action: str = typer.Option(
+        ...,
+        "--action",
+        help="READ, WRITE, RUN_COMMAND, HTTP_REQUEST, ...",
+    ),
+    target: str = typer.Option(
+        ...,
+        "--target",
+        help="Target path, command, URL, or pattern",
+    ),
+    decision: str = typer.Option(
+        ...,
+        "--decision",
+        help="ALLOW or BLOCK",
+    ),
+    reason: str = typer.Option(..., "--reason", help="Human-readable reason"),
+    risk: str = typer.Option(
+        "LOW",
+        "--risk",
+        help="LOW, MEDIUM, HIGH, or CRITICAL",
+    ),
+    rules_file: Optional[Path] = typer.Option(
+        None,
+        "--rules",
+        help="Rules JSON path (default: project_rules.json)",
+    ),
+):
+    """Add or replace one project rule."""
+
+    import rules_engine
+
+    try:
+        rule = rules_engine.validate_rule_payload(
+            {
+                "id": id,
+                "action": action,
+                "target_pattern": target,
+                "decision": decision,
+                "reason": reason,
+                "risk": risk,
+            }
+        )
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    rules = rules_engine.load_rules(rules_file)
+    rules[rule.id] = rule
+    rules_engine.save_rules(rules, rules_file)
+    console.print(f"[green]Rule {rule.id} saved[/green]")
+
+
+@rules_app.command("remove")
+def rules_remove(
+    rule_id: str = typer.Argument(..., help="Rule id to remove"),
+    rules_file: Optional[Path] = typer.Option(
+        None,
+        "--rules",
+        help="Rules JSON path (default: project_rules.json)",
+    ),
+):
+    """Remove one project rule."""
+
+    import rules_engine
+
+    rules = rules_engine.load_rules(rules_file)
+
+    if rule_id not in rules:
+        console.print(f"[red]No such rule: {rule_id}[/red]")
+        raise typer.Exit(code=1)
+
+    del rules[rule_id]
+    rules_engine.save_rules(rules, rules_file)
+    console.print(f"[green]Rule {rule_id} removed[/green]")
+
+
+@enforce_app.command("check")
+def enforce_check(
+    action: str = typer.Option(
+        ...,
+        "--action",
+        help="Action to evaluate: READ, WRITE, EDIT, RUN_COMMAND, NETWORK",
+    ),
+    target: str = typer.Option(
+        ...,
+        "--target",
+        help="Path, command, or URL to evaluate",
+    ),
+    agent: Optional[str] = typer.Option(
+        None,
+        "--agent",
+        help="Agent id for agent-scoped rules",
+    ),
+    project_dir: Optional[str] = typer.Option(
+        None,
+        "--project-dir",
+        help="Project directory for scoped rules",
+    ),
+    task_context: Optional[str] = typer.Option(
+        None,
+        "--task-context",
+        help="Task description for keyword-scoped rules",
+    ),
+    as_json: bool = typer.Option(
+        True,
+        "--json/--no-json",
+        help="Output the decision as JSON (default)",
+    ),
+):
+    """Evaluate one action against the policy.
+
+    Always exits 0 for a completed evaluation; callers read the ``allowed``
+    field.  A gate/infrastructure failure is reported as a BLOCK decision.
+    """
+
+    import enforcement
+
+    decision = enforcement.gate(
+        action,
+        target,
+        project_dir=project_dir,
+        agent_id=agent,
+        task_context=task_context,
+    )
+
+    if as_json:
+        typer.echo(json.dumps(decision.as_dict()))
+        return
+
+    console.print(
+        f"{decision.decision} ({decision.mode})"
+        f"{' - ' + decision.reason if decision.reason else ''}"
+    )
+
+
+# ============================================================
+# HOOK SUBCOMMANDS
+# ============================================================
+
+hook_app = typer.Typer(
+    name="hook",
+    help="Claude Code hook helpers",
+    no_args_is_help=True,
+)
+app.add_typer(hook_app, name="hook")
+
+
+@hook_app.command("capture")
+def hook_capture():
+    """Capture one JSON hook payload from stdin into LIMITLESS_HOME."""
+
+    import event_schema
+
+    stream = getattr(sys.stdin, "buffer", None)
+
+    if stream is not None:
+        raw = stream.read()
+    else:
+        raw = sys.stdin.read().encode("utf-8")
+
+    if not raw or not raw.strip():
+        console.print("[red]No payload on stdin[/red]")
+        raise typer.Exit(code=1)
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        console.print(f"[red]Payload is not valid JSON: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if not isinstance(payload, dict):
+        console.print("[red]Payload must be a JSON object[/red]")
+        raise typer.Exit(code=1)
+
+    from datetime import datetime, timezone
+
+    captured_dir = event_schema.limitless_home() / "captured"
+    captured_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    path = captured_dir / f"{stamp}.json"
+    path.write_bytes(raw)
+
+    console.print(str(path))
+
+
+# ============================================================
+# INIT SUBCOMMANDS
+# ============================================================
+
+init_app = typer.Typer(
+    name="init",
+    help="Install LIMITLESS integrations",
+    no_args_is_help=True,
+)
+app.add_typer(init_app, name="init")
+
+
+def _default_claude_settings() -> Path:
+    return Path.home() / ".claude" / "settings.json"
+
+
+def _claude_hook_paths() -> tuple[Path, Path]:
+    python_path = Path(sys.executable).resolve()
+    hook_path = (PROJECT_ROOT / "hooks" / "claude_code_hook.py").resolve()
+    return python_path, hook_path
+
+
+def _claude_pre_hook_path() -> Path:
+    return (PROJECT_ROOT / "hooks" / "claude_code_pre_hook.py").resolve()
+
+
+def _claude_hook_command(python_path: Path, hook_path: Path) -> str:
+    return f'"{python_path}" "{hook_path}"'
+
+
+def _claude_hook_entry(command: str) -> dict:
+    return {
+        "matcher": "*",
+        "hooks": [
+            {
+                "type": "command",
+                "command": command,
+            }
+        ],
+    }
+
+
+def _contains_limitless_hook(post_tool_use: list, hook_path: Path) -> bool:
+    needle = hook_path.as_posix().lower()
+
+    for group in post_tool_use:
+        if not isinstance(group, dict):
+            continue
+
+        hooks = group.get("hooks")
+
+        if not isinstance(hooks, list):
+            continue
+
+        for hook in hooks:
+            if not isinstance(hook, dict):
+                continue
+
+            command = hook.get("command")
+
+            if not isinstance(command, str):
+                continue
+
+            normalized = command.replace("\\", "/").lower()
+
+            if needle in normalized or "claude_code_hook.py" in normalized:
+                return True
+
+    return False
+
+
+def _merge_claude_hook(
+    settings: dict,
+    command: str,
+    hook_path: Path,
+    event_name: str = "PostToolUse",
+) -> tuple[dict, bool]:
+    """Return ``(settings, changed)`` without mutating the caller's object."""
+
+    import copy
+
+    merged = copy.deepcopy(settings)
+    hooks = merged.get("hooks")
+
+    if hooks is None:
+        hooks = {}
+    elif not isinstance(hooks, dict):
+        raise ValueError("'hooks' must be a JSON object")
+
+    entries = hooks.get(event_name)
+
+    if entries is None:
+        entries = []
+    elif not isinstance(entries, list):
+        raise ValueError(f"'hooks.{event_name}' must be a JSON array")
+
+    if _contains_limitless_hook(entries, hook_path):
+        return merged, False
+
+    entries.append(_claude_hook_entry(command))
+    hooks[event_name] = entries
+    merged["hooks"] = hooks
+    return merged, True
+
+
+def _backup_settings(path: Path) -> Path:
+    import shutil
+    from datetime import datetime, timezone
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    candidate = path.with_name(f"{path.name}.limitless-backup-{stamp}")
+    counter = 1
+
+    while candidate.exists():
+        candidate = path.with_name(
+            f"{path.name}.limitless-backup-{stamp}-{counter}"
+        )
+        counter += 1
+
+    shutil.copy2(path, candidate)
+    return candidate
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    import os
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    temp_path = path.with_name(f"{path.name}.limitless.tmp")
+    temp_path.write_text(text, encoding="utf-8")
+    os.replace(temp_path, path)
+
+
+@init_app.command("claude-code")
+def init_claude_code(
+    settings: Optional[Path] = typer.Option(
+        None,
+        "--settings",
+        help="Path to Claude Code settings.json",
+    ),
+    enforce: bool = typer.Option(
+        False,
+        "--enforce",
+        help="Install the PreToolUse gate and set mode=enforce",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Print the planned change without writing anything",
+    ),
+):
+    """Install Claude Code hooks (audit by default, ``--enforce`` to block).
+
+    Without ``--enforce`` only the PostToolUse audit hook is installed and the
+    enforcement mode stays as configured.  With ``--enforce`` the PreToolUse
+    gate is installed too and ``<LIMITLESS_HOME>/config.json`` is set to
+    ``mode=enforce``; ``LIMITLESS_MODE=audit`` pauses blocking without
+    reinstalling.
+    """
+
+    path = (
+        Path(settings).expanduser()
+        if settings is not None
+        else _default_claude_settings()
+    )
+    python_path, hook_path = _claude_hook_paths()
+    command = _claude_hook_command(python_path, hook_path)
+    pre_hook_path = _claude_pre_hook_path()
+    pre_command = _claude_hook_command(python_path, pre_hook_path)
+
+    settings_payload: dict = {}
+
+    if path.exists():
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+            loaded = json.loads(text) if text.strip() else {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            console.print(
+                f"[red]Refusing to modify unparseable settings:[/red] {exc}"
+            )
+            raise typer.Exit(code=1) from exc
+
+        if not isinstance(loaded, dict):
+            console.print(
+                "[red]Refusing to modify settings: root must be a JSON object[/red]"
+            )
+            raise typer.Exit(code=1)
+
+        settings_payload = loaded
+
+    try:
+        merged, changed = _merge_claude_hook(
+            settings_payload,
+            command,
+            hook_path,
+        )
+
+        if enforce:
+            merged, pre_changed = _merge_claude_hook(
+                merged,
+                pre_command,
+                pre_hook_path,
+                event_name="PreToolUse",
+            )
+            changed = changed or pre_changed
+    except ValueError as exc:
+        console.print(f"[red]Refusing to modify settings:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    entry = _claude_hook_entry(command)
+    pre_entry = _claude_hook_entry(pre_command)
+
+    if dry_run:
+        if not changed:
+            console.print(
+                "[yellow]Claude Code hook is already installed; no change.[/yellow]"
+            )
+        else:
+            console.print("[bold]Dry run: no files will be written.[/bold]")
+            console.print(f"  Settings: {path}")
+            console.print(f"  Command:  {command}")
+            console.print(
+                "[bold]PostToolUse entry that would be added:[/bold]"
+            )
+            console.print_json(json.dumps(entry))
+
+            if enforce:
+                console.print(f"  Pre-hook: {pre_hook_path}")
+                console.print(f"  Command:  {pre_command}")
+                console.print(
+                    "[bold]PreToolUse entry that would be added:[/bold]"
+                )
+                console.print_json(json.dumps(pre_entry))
+                console.print(
+                    "[bold]Config that would be written:[/bold] mode=enforce"
+                )
+        return
+
+    if not changed:
+        console.print("[yellow]Claude Code hook is already installed.[/yellow]")
+        console.print(f"  Settings: {path}")
+    else:
+        backup_path = None
+
+        if path.exists():
+            backup_path = _backup_settings(path)
+
+        try:
+            _write_json_atomic(path, merged)
+        except OSError as exc:
+            console.print(f"[red]Could not write settings:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+        console.print("[green]Claude Code hook installed[/green]")
+        console.print(f"  Settings: {path}")
+        console.print(f"  Hook:     {hook_path}")
+
+        if enforce:
+            console.print(f"  Pre-hook: {pre_hook_path}")
+
+        console.print(f"  Python:   {python_path}")
+
+        if backup_path is not None:
+            console.print(f"  Backup:   {backup_path}")
+
+    if enforce:
+        import enforcement
+
+        config_path = enforcement.set_mode("enforce")
+        console.print("[green]Enforcement enabled[/green] (mode=enforce)")
+        console.print(f"  Config:   {config_path}")
+        console.print(
+            "  Pause blocking without reinstalling: set LIMITLESS_MODE=audit"
+        )
+
+    console.print("\n[bold]Next steps[/bold]")
+    console.print("  1. Restart Claude Code so it reloads settings.json.")
+    console.print("  2. Use Claude Code normally; tool events are recorded")
+    console.print("     under your LIMITLESS home directory.")
+
+    if enforce:
+        console.print("  3. Blocked actions are denied by the PreToolUse hook")
+        console.print("     and recorded with enforced=true.")
+    else:
+        console.print("  3. Start the dashboard with `limitless dashboard start`")
+        console.print("     to inspect the agent_events stream.")
 
 
 # ============================================================

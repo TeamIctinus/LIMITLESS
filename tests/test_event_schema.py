@@ -86,6 +86,21 @@ class TestAgentEventSchema:
         with pytest.raises(ValueError, match="JSON object"):
             event_schema.new_event("agent-1", details=["not", "an", "object"])
 
+    def test_enforced_defaults_false_and_round_trips(self, tmp_path):
+        default_event = event_schema.new_event("agent-1")
+        assert default_event.enforced is False
+
+        event = event_schema.new_event("agent-1", enforced=True)
+        assert event.enforced is True
+        assert event_schema.parse_event(event.model_dump_json()).enforced is True
+
+        path = event_schema.append_event(event, path=tmp_path / "events.jsonl")
+        stored = event_schema.parse_event(
+            path.read_text(encoding="utf-8").strip()
+        )
+        assert stored.enforced is True
+        assert event_schema.to_dashboard_record(stored)["enforced"] is True
+
     def test_to_dashboard_record_maps_legacy_aliases(self):
         event = event_schema.new_event(
             "agent-1",

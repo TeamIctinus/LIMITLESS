@@ -23,6 +23,42 @@ limitless dashboard start # http://127.0.0.1:9876
 | `limitless server start` | FastAPI policy API (port 8000) |
 | `limitless campaign run` | 8-family attack campaign |
 
+## Agent Enforcement (Phase 1)
+
+```bash
+# Claude Code: audit hook by default; --enforce adds the blocking PreToolUse hook
+limitless init claude-code --enforce
+
+# Evaluate the same gate directly (always exits 0; read "allowed")
+limitless enforce check --action READ --target ".env" --json
+
+# Retroactive Codex audit (no blocking hook exists in Codex)
+limitless ingest codex
+
+# Pause blocking without reinstalling
+LIMITLESS_MODE=audit
+```
+
+Mode lives in `<LIMITLESS_HOME>/config.json` (`audit` by default, `enforce` to
+block) and is shared by the Claude hook and the OpenCode plugin. Codex ingestion
+is audit-only. OpenCode setup: `plugins/opencode/README.md`.
+
+## Terminal (No Browser)
+
+```bash
+limitless watch                 # live tail of all agent events
+limitless watch --agent claude-code --action RUN_COMMAND
+limitless watch --once          # print current events and exit
+limitless enforce mode          # show current audit/enforce mode
+limitless enforce mode enforce  # switch mode
+limitless rules list            # list rules
+limitless rules add --id block-env --action READ --target .env --decision BLOCK --reason "no env reads" --risk HIGH
+limitless rules remove block-env
+```
+
+These commands read and write the same files as the dashboard, so no server
+or browser is required.
+
 ## Dashboard
 
 ```bash

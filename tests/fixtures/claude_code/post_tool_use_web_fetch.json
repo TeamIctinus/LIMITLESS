@@ -1,0 +1,20 @@
+{
+  "session_id": "8b1f4a60-3c2d-4e8f-9a71-0d5c2b7e6f10",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-project/8b1f4a60.jsonl",
+  "cwd": "/home/dev/project",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "WebFetch",
+  "tool_input": {
+    "url": "https://example.com/docs",
+    "prompt": "Summarize the page"
+  },
+  "tool_response": {
+    "bytes": 1234,
+    "code": 200,
+    "codeText": "OK",
+    "result": "Example documentation summary.",
+    "durationMs": 42,
+    "url": "https://example.com/docs"
+  }
+}

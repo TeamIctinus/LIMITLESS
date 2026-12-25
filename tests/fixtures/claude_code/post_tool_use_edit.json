@@ -1,0 +1,23 @@
+{
+  "session_id": "8b1f4a60-3c2d-4e8f-9a71-0d5c2b7e6f10",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-project/8b1f4a60.jsonl",
+  "cwd": "/home/dev/project",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/home/dev/project/src/app.py",
+    "old_string": "return 1",
+    "new_string": "return 2",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "/home/dev/project/src/app.py",
+    "oldString": "return 1",
+    "newString": "return 2",
+    "originalFile": "def value():\n    return 1\n",
+    "structuredPatch": [],
+    "userModified": false,
+    "replaceAll": false
+  }
+}

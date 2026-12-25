@@ -1,0 +1,19 @@
+{
+  "session_id": "8b1f4a60-3c2d-4e8f-9a71-0d5c2b7e6f10",
+  "transcript_path": "/home/dev/.claude/projects/-home-dev-project/8b1f4a60.jsonl",
+  "cwd": "/home/dev/project",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/home/dev/project/notes.txt",
+    "content": "hello from the fixture"
+  },
+  "tool_response": {
+    "type": "create",
+    "filePath": "/home/dev/project/notes.txt",
+    "content": "hello from the fixture",
+    "structuredPatch": [],
+    "originalFile": null
+  }
+}
