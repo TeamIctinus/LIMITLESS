@@ -33,7 +33,7 @@ def run_hook(payload, home, cwd):
     env["LIMITLESS_HOME"] = str(home)
 
     return subprocess.run(
-        [str(Path(sys.executable).resolve()), str(HOOK_PATH)],
+        [sys.executable, str(HOOK_PATH)],
         input=payload,
         cwd=str(cwd),
         env=env,

@@ -689,3 +689,25 @@ files and wrote 0 events.
   filters, no in-terminal rule editing, no inspector pane yet.
 - Rules CLI includes only the core fields (no project/agent/task scoping flags);
   scoped rules still need the dashboard or a hand-edited JSON file.
+
+---
+
+## Update entry: 2026-12-25 - Fix Linux CI failure from resolved interpreter path
+
+### Failure and cause
+
+- GitHub Actions on Ubuntu/Python 3.11 failed 9 tests (`300 passed, 1 skipped`)
+  in the Claude Code PostToolUse hook paths; the same suite passed on Windows.
+- The tests and `limitless init claude-code` built the hook command from
+  `Path(sys.executable).resolve()`. On POSIX a venv's `python` is a symlink to
+  the base interpreter, so `.resolve()` escaped the venv; the hook ran without
+  installed packages, swallowed the import error, exited 0, and wrote no event.
+
+### Fix
+
+- Use `sys.executable` / `Path(sys.executable)` unresolved in the hook test
+  helpers, `tests/test_claude_code_init.py`, and `_claude_hook_paths()` in
+  `limitless/cli.py`, so installed hooks keep the active virtual environment.
+- Added regression tests: the installed command contains `sys.executable` as
+  reported, and running that command from outside the repo writes one event.
+- No change to the hook's always-exit-0, empty-stdout fail-safe behaviour.

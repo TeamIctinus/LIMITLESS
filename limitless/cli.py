@@ -1126,7 +1126,7 @@ def _default_claude_settings() -> Path:
 
 
 def _claude_hook_paths() -> tuple[Path, Path]:
-    python_path = Path(sys.executable).resolve()
+    python_path = Path(sys.executable)
     hook_path = (PROJECT_ROOT / "hooks" / "claude_code_hook.py").resolve()
     return python_path, hook_path
 

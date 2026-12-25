@@ -89,7 +89,7 @@ class TestProducerRedaction:
         env["LIMITLESS_HOME"] = str(home)
 
         return subprocess.run(
-            [str(Path(sys.executable).resolve()), str(HOOK_PATH)],
+            [sys.executable, str(HOOK_PATH)],
             input=json.dumps(payload).encode("utf-8"),
             cwd=str(cwd),
             env=env,

@@ -13,7 +13,7 @@ HOOK_PATH = (PROJECT_ROOT / "hooks" / "claude_code_hook.py").resolve()
 PRE_HOOK_PATH = (
     PROJECT_ROOT / "hooks" / "claude_code_pre_hook.py"
 ).resolve()
-PYTHON_PATH = Path(sys.executable).resolve()
+PYTHON_PATH = Path(sys.executable)
 
 
 def run_cli(args, cwd, home=None):
@@ -56,6 +56,59 @@ def hook_commands(settings, event="PostToolUse"):
 
 
 class TestInitCreatesAndMerges:
+    def test_hook_command_uses_unresolved_sys_executable(
+        self, tmp_path, outside_repo
+    ):
+        settings = tmp_path / "settings.json"
+
+        result = run_cli(["--settings", str(settings)], outside_repo)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        payload = json.loads(settings.read_text(encoding="utf-8"))
+        command = hook_commands(payload)[0]
+        assert command.startswith(f'"{sys.executable}" ')
+
+    def test_installed_hook_command_records_event_outside_repo(
+        self, tmp_path, outside_repo
+    ):
+        settings = tmp_path / "settings.json"
+        home = tmp_path / "limitless-home"
+
+        result = run_cli(
+            ["--settings", str(settings)], outside_repo, home=home
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        payload = json.loads(settings.read_text(encoding="utf-8"))
+        command = hook_commands(payload)[0]
+        fixture = PROJECT_ROOT / "tests" / "fixtures" / "claude_code"
+        hook_input = (fixture / "post_tool_use_read.json").read_text(
+            encoding="utf-8"
+        )
+        env = os.environ.copy()
+        env["LIMITLESS_HOME"] = str(home)
+
+        run = subprocess.run(
+            command,
+            shell=True,
+            input=hook_input,
+            cwd=str(outside_repo),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+
+        assert run.returncode == 0, run.stderr
+        events_path = home / "events" / "claude-code.jsonl"
+        lines = [
+            line
+            for line in events_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert len(lines) == 1
+
     def test_creates_settings_and_installs_absolute_hook(
         self, tmp_path, outside_repo
     ):
